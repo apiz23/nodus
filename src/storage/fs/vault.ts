@@ -2268,8 +2268,18 @@ export class FileSystemVault implements VaultStorage, NoteStore, DatabaseStore {
       };
     } catch (error) {
       if (journal.state === 'staged') {
-        journal = { ...journal, state: 'rolled-back', updatedAt: new Date().toISOString(), failure: { code: error instanceof StorageError ? error.code : 'STORAGE_FAILURE', message: error instanceof Error ? error.message : String(error) } };
-        await this.writeImportJournal(transactionDirectory, journal).catch(() => undefined);
+        const failure = { code: error instanceof StorageError ? error.code : 'STORAGE_FAILURE', message: error instanceof Error ? error.message : String(error) };
+        await withVaultRootLock(this.root, async () => {
+          journal = { ...journal, updatedAt: new Date().toISOString(), failure };
+          await this.writeImportJournal(transactionDirectory, journal);
+          const rollback = await this.rollbackImportJournal(transactionDirectory, journal);
+          journal = {
+            ...rollback.journal,
+            ...(rollback.complete ? {} : { state: 'staged' as const }),
+            failure,
+          };
+          await this.writeImportJournal(transactionDirectory, journal);
+        }).catch(() => undefined);
       }
       throw error;
     } finally {
@@ -2326,11 +2336,13 @@ export class FileSystemVault implements VaultStorage, NoteStore, DatabaseStore {
       if (journal.state === 'committed' || journal.state === 'rolled-back' && journal.failure?.code !== 'STAGING_INTERRUPTED') return importOperationStatus(journal);
       const interruptedDuringStaging = journal.state === 'staging' || journal.state === 'rolled-back' && journal.failure?.code === 'STAGING_INTERRUPTED';
       const result = await this.rollbackImportJournal(directory, journal);
+      const retainStagedState = journal.state === 'staged' && !result.complete;
       const recovered = {
         ...result.journal,
         ...(interruptedDuringStaging && result.complete
           ? { failure: { code: 'STAGING_INTERRUPTED', message: 'Import staging was interrupted before publication. No destination resources were changed; staged recovery data is retained.' } }
           : result.complete ? {} : { failure: { code: 'RECOVERY_REQUIRED', message: 'Some resources differ from both the original and staged revisions. No further files were changed; preserve the recovery directory for manual inspection.' } }),
+        ...(retainStagedState ? { state: 'staged' as const } : {}),
       };
       await this.writeImportJournal(directory, recovered);
       this.noteSnapshot.clear();

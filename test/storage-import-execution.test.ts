@@ -139,6 +139,45 @@ describe('reviewed import publication', () => {
         { kind: 'note', id: NOTE_ID, path: `notes/${NOTE_ID}.md`, choice: 'add' },
       ])).rejects.toMatchObject({ code: 'STALE_PREVIEW' });
       await expect(target.readNote(NOTE_ID)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+      const [staleOperation] = await target.listImportOperations();
+      expect(staleOperation).toMatchObject({
+        state: 'rolled-back',
+        failure: { code: 'STALE_PREVIEW' },
+        resources: [{ publication: 'restored' }],
+      });
+
+      const refreshed = await prepared(source, target, join(dir, 'retry-export'));
+      await expect(target.applyReviewedImport(refreshed.plan, refreshed.result.binding, [
+        { kind: 'note', id: NOTE_ID, path: `notes/${NOTE_ID}.md`, choice: 'add' },
+      ])).resolves.toMatchObject({ state: 'completed' });
+      await expect(target.readNote(NOTE_ID)).resolves.toMatchObject({ body: 'incoming\n' });
+    });
+  });
+
+  it('preserves an unresolved staged journal when a replacement target changed after preview', async () => {
+    await withTempDir(async (dir) => {
+      const source = await FileSystemVault.open(join(dir, 'source'));
+      const target = await FileSystemVault.open(join(dir, 'target'));
+      await addNote(source, NOTE_ID, 'incoming\n');
+      await addNote(target, NOTE_ID, 'original destination\n');
+      const { result, plan } = await prepared(source, target, join(dir, 'export'));
+      const targetPath = join(target.root, `notes/${NOTE_ID}.md`);
+      const reviewedContent = await readFile(targetPath, 'utf8');
+      await writeFile(targetPath, reviewedContent.replace('original destination', 'external destination change'));
+
+      await expect(target.applyReviewedImport(plan, result.binding, [
+        { kind: 'note', id: NOTE_ID, path: `notes/${NOTE_ID}.md`, choice: 'replace' },
+      ])).rejects.toMatchObject({ code: 'STALE_PREVIEW' });
+      const [staged] = await target.listImportOperations();
+      expect(staged).toMatchObject({ state: 'staged', failure: { code: 'STALE_PREVIEW' } });
+      expect(await target.readNote(NOTE_ID)).toMatchObject({ body: 'external destination change\n' });
+
+      await expect(target.recoverImportOperation(staged!.operationId)).rejects.toMatchObject({ code: 'PARTIAL_WRITE' });
+      expect(await target.listImportOperations()).toMatchObject([
+        { operationId: staged!.operationId, state: 'staged', failure: { code: 'RECOVERY_REQUIRED' } },
+      ]);
+      await expect(target.assertNoUnresolvedOperations()).rejects.toMatchObject({ code: 'PARTIAL_WRITE' });
+      expect(await target.readNote(NOTE_ID)).toMatchObject({ body: 'external destination change\n' });
     });
   });
 
