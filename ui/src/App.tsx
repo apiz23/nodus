@@ -784,9 +784,19 @@ export default function App() {
       setVaultSetup(null);
       setStatusError(null);
 
-      const [notesResult, databasesResult, foldersResult] = await Promise.allSettled([
+      const databasesRequest = api.databases();
+      void databasesRequest.then(({ databases: nextDatabases }) => {
+        if (cancelled || vaultRequest !== vaultRequestRef.current) return;
+        setDatabases(nextDatabases);
+        setDatabasesError(null);
+        setDatabasesLoading(false);
+      }, (error: unknown) => {
+        if (cancelled || vaultRequest !== vaultRequestRef.current) return;
+        setDatabasesError(messageOf(error));
+        setDatabasesLoading(false);
+      });
+      const [notesResult, foldersResult] = await Promise.allSettled([
         api.notes(),
-        api.databases(),
         api.folders(),
       ]);
       const guide = await api.gettingStartedCompleted().catch(() => ({ completed: false }));
@@ -847,15 +857,6 @@ export default function App() {
       }
       if (vaultRequest === vaultRequestRef.current) setNotesLoading(false);
 
-      if (vaultRequest === vaultRequestRef.current) {
-        if (databasesResult.status === 'fulfilled') {
-          setDatabases(databasesResult.value.databases);
-          setDatabasesError(null);
-        } else {
-          setDatabasesError(messageOf(databasesResult.reason));
-        }
-      }
-      if (vaultRequest === vaultRequestRef.current) setDatabasesLoading(false);
     }
 
     void load();
