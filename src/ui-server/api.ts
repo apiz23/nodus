@@ -154,7 +154,7 @@ export function createLocalApiMiddleware(
   let vaultPromise: Promise<FileSystemVault> | undefined;
   const ownedVaults = new Set<FileSystemVault>();
   let setupState: UiVaultSetupState | null = null;
-  let startupPromise: Promise<void> | undefined;
+  let startupPromise: Promise<UiVaultStatus | undefined> | undefined;
   let disposed = false;
   let disposalPromise: Promise<void> | undefined;
   let syncClient: SyncClient | null = null;
@@ -262,24 +262,24 @@ export function createLocalApiMiddleware(
     }
   } };
 
-  const ensureStartup = (): Promise<void> => {
+  const ensureStartup = (): Promise<UiVaultStatus | undefined> => {
     if (startupPromise !== undefined) return startupPromise;
     if (!options.interactiveStartup) {
-      startupPromise = Promise.resolve();
+      startupPromise = Promise.resolve(undefined);
       return startupPromise;
     }
-    startupPromise = (async () => {
+    startupPromise = (async (): Promise<UiVaultStatus | undefined> => {
       if (options.configuredVaultPath !== undefined) {
         try {
-          await activateVault(options.configuredVaultPath, { create: true, persist: false });
+          return await activateVault(options.configuredVaultPath, { create: true, persist: false });
         } catch {
           setupState = {
             setupRequired: true,
             reason: 'environment-vault-unavailable',
             message: 'The vault configured by NODUS_VAULT could not be opened. Check its path and permissions. You can choose another vault now, but NODUS_VAULT will override that choice again until the environment setting is corrected or removed.',
           };
+          return undefined;
         }
-        return;
       }
 
       let preference;
@@ -291,7 +291,7 @@ export function createLocalApiMiddleware(
           reason: 'preferences-invalid',
           message: 'Nodus could not read its saved vault preference. Your vault files were not changed. Choose an existing vault or create the default vault to recover.',
         };
-        return;
+        return undefined;
       }
       if (preference.kind === 'missing') {
         setupState = {
@@ -299,7 +299,7 @@ export function createLocalApiMiddleware(
           reason: 'first-run',
           message: 'Choose where Nodus should keep your notes. A vault is a folder of Markdown notes and database files that stays on this device.',
         };
-        return;
+        return undefined;
       }
       if (preference.kind === 'invalid') {
         setupState = {
@@ -307,10 +307,10 @@ export function createLocalApiMiddleware(
           reason: 'preferences-invalid',
           message: 'The saved vault preference is malformed. Your vault files have not been changed. Choose an existing vault or create the default vault to recover.',
         };
-        return;
+        return undefined;
       }
       try {
-        await activateVault(preference.path, { create: false, persist: false });
+        return await activateVault(preference.path, { create: false, persist: false });
       } catch {
         setupState = {
           setupRequired: true,
@@ -318,6 +318,7 @@ export function createLocalApiMiddleware(
           savedVaultPath: preference.path,
           message: 'The previously selected vault is missing or inaccessible. Nodus has not created a replacement. Reconnect the folder or choose another vault.',
         };
+        return undefined;
       }
     })();
     return startupPromise;
@@ -617,8 +618,10 @@ export function createLocalApiMiddleware(
     }
 
     if (method === 'GET' && path === '/api/status') {
-      await ensureStartup();
+      const startsStartup = startupPromise === undefined;
+      const startupStatus = await ensureStartup();
       if (setupState !== null) return sendJson(res, 200, setupState satisfies UiVaultBootstrap);
+      if (startsStartup && startupStatus !== undefined) return sendJson(res, 200, startupStatus satisfies UiVaultBootstrap);
       return sendJson(res, 200, await buildStatus(await getVault()) satisfies UiVaultBootstrap);
     }
 

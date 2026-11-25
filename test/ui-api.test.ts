@@ -260,10 +260,16 @@ describe('local UI API', () => {
         defaultVaultPath: join(dir, 'default-vault'),
         preferencesPath,
       });
+      const checkHealth = vi.spyOn(FileSystemVault.prototype, 'checkHealth');
       try {
         const status = await json<UiVaultStatus>(started.base, '/api/status');
         expect(status.body.vault.path).toBe(await realpath(configuredVault));
+        expect(checkHealth).toHaveBeenCalledTimes(1);
+        const refreshedStatus = await json<UiVaultStatus>(started.base, '/api/status');
+        expect(refreshedStatus.body.vault.path).toBe(await realpath(configuredVault));
+        expect(checkHealth).toHaveBeenCalledTimes(2);
       } finally {
+        checkHealth.mockRestore();
         await stopApi(started);
       }
     });
