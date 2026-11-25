@@ -20,7 +20,7 @@ type PanelState =
   | { phase: 'ready'; backlinks: UiBacklink[]; outgoing: UiOutgoingLink[] };
 
 /**
- * Compact linked-mentions section below the editor body. Lists notes that
+ * Linked-mentions section in the Connections sheet. Lists notes that
  * link to the active note via wiki links, using stable IDs from the server.
  * Ambiguous mentions are labeled, never presented as confirmed backlinks.
  */

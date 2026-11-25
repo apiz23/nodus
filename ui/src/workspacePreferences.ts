@@ -5,6 +5,7 @@ export const LEGACY_SIDEBAR_WIDTH_KEY = 'nodus-sidebar-width';
 
 export type WorkspaceTheme = 'light' | 'dark';
 export type EditorLayout = 'live' | 'source' | 'preview' | 'split';
+// All notes and Conflicts stay pinned so presets cannot hide the recovery entry point.
 export type SidebarSectionId = 'tasks' | 'discovery' | 'graph' | 'insights' | 'organization' | 'databases' | 'templates';
 export type WorkspacePresetId = 'writing' | 'research' | 'knowledge' | 'database' | 'minimal';
 

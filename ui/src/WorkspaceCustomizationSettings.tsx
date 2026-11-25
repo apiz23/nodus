@@ -93,6 +93,7 @@ export function WorkspaceCustomizationSettings({ preferences, ready, issue, undo
           </div>
 
           <div className="mt-4 flex flex-col gap-1.5" aria-label="Sidebar sections">
+            <p className="text-xs text-muted-foreground">All notes and Conflicts stay pinned so your notes and conflict recovery remain accessible.</p>
             {preferences.sidebar.order.map((id, index) => <div key={id} className="flex min-h-9 items-center gap-2 rounded-md px-1">
               <Checkbox id={`sidebar-section-${id}`} checked={!preferences.sidebar.hidden.includes(id)} disabled={disabled} onCheckedChange={(checked) => setSidebarSectionVisible(id, checked === true)} />
               <label htmlFor={`sidebar-section-${id}`} className="min-w-0 flex-1 cursor-pointer text-xs">{sectionLabels[id]}</label>
