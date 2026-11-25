@@ -1881,6 +1881,10 @@ export default function App() {
 
         {gettingStartedVisible ? (
           <GettingStartedGuide
+            onOpenCommands={() => {
+              commandReturnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+              setCommandOpen(true);
+            }}
             onNavigate={(next, focusSearch) => {
               setView(next);
               if (focusSearch) {
