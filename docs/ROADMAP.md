@@ -2,8 +2,8 @@
 
 **Status:** Living document — single source of truth for project history, current state, and proposed work.
 
-**Last updated:** 2026-11-16
-**Audited local baseline:** `main` at `c819c0a4ffd1fc6638c7beac59f6e67e08e5d426`; live `origin/main` at `c5bf78b41fa4bcd05ca93f99155d8e586e1a33ff`, checked 2026-11-16. Local and remote ancestry remain divergent pending verified reconciliation.
+**Last updated:** 2026-11-24
+**Audited local baseline:** `main` at `72e95051fa18bc729f5ce35b89d81e74824f34a0`; cached `origin/main` at `6bae516adecc29f7275c8df8da4ef5aedaf9e738`, checked without fetch on 2026-11-24. Local and remote ancestry remain divergent pending verified reconciliation.
 **Repository:** `apiz23/nodus` (`origin`)
 **Roadmap owner:** project maintainer
 
@@ -48,6 +48,7 @@ Every coding agent working on Nodus must complete these steps before, during, an
    - [Long-term product direction](#long-term-product-direction)
 2. [Current State at a Glance](#2-current-state-at-a-glance)
    - [Current Forward Sequence (verified 2026-11-05)](#current-forward-sequence-verified-2026-11-05)
+   - [Strategic Revision — MVP First, Online Second (2026-11-24)](#strategic-revision--mvp-first-online-second-2026-11-24)
 3. [Completed and Historical Milestones](#3-completed-and-historical-milestones)
    - [3.1 Milestone Summary](#31-milestone-summary)
    - [Phase 1 — Application Foundation and Domain Model](#phase-1--application-foundation-and-domain-model)
@@ -202,6 +203,135 @@ The prior proposal list in Section 4 is retained for historical context and is s
 **Phase 30 numbering clarification:** The current official Phase 30 is Conflict Resolution. The earlier current-forward row naming Plugin Architecture is superseded by the owner-approved 2026-11-06 decision. Plugin Architecture is an independent P0–P8 workstream and does not replace an official phase. The earlier Conflict Resolution proposal in Section 4 remains historical context; current implementation, limitations, and verification are recorded in the Phase 30 section below.
 
 Legacy Phase 19 move-safe path-link maintenance remains **PENDING INTEGRATION**. It is not the current Phase 28 calendar work and should be resolved before enabling automatic note or folder moves from organization suggestions.
+
+**Prioritization note (2026-11-24):** The current-forward table above records implementation and acceptance status, not the current priority order. The strategic revision below governs priority. No status, acceptance record, or historical milestone is changed by this revision.
+
+### Strategic Revision — MVP First, Online Second (2026-11-24)
+
+**Status:** Owner-selected strategic direction. **Documentation only.** This section changes prioritization and planning. It does not implement, accept, complete, or authorize any milestone.
+
+#### Why the priority changed
+
+Nodus is a flexible personal and collaborative workspace for managing knowledge, projects and structured information. The product combines Markdown notes, wiki links and backlinks, configurable relational databases, multiple views, tasks and project management, and eventually online collaboration and synchronization.
+
+The previous sequence invested substantial effort in advanced graph, conflict-resolution, native publication and synchronization foundations before a complete local MVP had been validated as a coherent product. The owner has selected **MVP first, online second**:
+
+1. Make the local workspace useful, coherent and dependable.
+2. Validate the core note, database and project workflows.
+3. Stabilize local data safety and recovery behavior.
+4. Only then invest in online foundation and collaboration.
+
+This is a prioritization change, not permission to discard existing engineering work or weaken data-integrity guarantees.
+
+#### Proposed MVP-first stages
+
+These stages are **PROPOSED PRIORITIES — NOT COMPLETE**. Related functionality may already exist, but existing code is not evidence that a stage is accepted or finished. Each stage requires its own owner-defined acceptance evidence.
+
+| Stage | Proposed scope | Current relationship to existing work | Status |
+|---|---|---|---|
+| **Stage 1 — Core Workspace MVP** | Markdown note creation/editing; note organization; search; wiki links; backlinks; sidebar/navigation; basic workspace experience | Many capabilities exist, but the complete local workspace still requires usability, regression and acceptance validation | PROPOSED — NOT COMPLETE |
+| **Stage 2 — Database MVP** | Database creation; configurable properties; records; table, board and list views; show/hide columns; column ordering; filtering and sorting | Database, view, relation and formula foundations exist; column-order work remains uncommitted and all Stage 2 acceptance remains open | PROPOSED — NOT COMPLETE |
+| **Stage 3 — Project Management** | Database relations; task management; bug tracking; status and priority properties; project organization; templates | Relations, tasks and templates exist as generic foundations; dedicated bug-tracking/project workflows have not been accepted as a coherent MVP | PROPOSED — NOT COMPLETE |
+| **Stage 4 — MVP Stabilization** | Performance review; usability improvements; regression coverage; backup/export; data-migration reliability; error handling; basic local data integrity | Phase 9 performance review remains incomplete; backup/export and error handling exist with documented limits; no MVP stabilization acceptance exists | PROPOSED — NOT COMPLETE |
+| **Stage 5 — Online Foundation** | Supabase architecture; authentication; workspace ownership; membership; authorization/RLS; cloud persistence; attachment storage; versioned data migrations | Not implemented as an approved online capability. Supabase is a proposed future platform, not an approved implementation commitment | PROPOSED FUTURE — DEFERRED |
+| **Stage 6 — Collaboration** | Multiple users per workspace; invitations; roles/permissions; shared databases; cross-device synchronization; conflict handling for the supported sync model; activity history | Experimental relay/sync and conflict-resolution work exist, but multi-user collaboration and production online behavior are not implemented or accepted | PROPOSED FUTURE — DEFERRED |
+
+#### Stage sequencing and gates
+
+- Stages 1–4 form the local MVP priority.
+- Stage 5 should not begin as a product commitment until the local MVP has owner-approved validation.
+- Stage 6 follows Stage 5 and requires separate product, security, data-ownership and permission decisions.
+- A later stage may be researched in documentation without authorizing implementation.
+- Existing milestones do not become accepted merely because a later strategic stage references related functionality.
+- The owner may reorder or narrow these stages; this revision records the current preference, not a permanent constitution.
+
+#### Existing phase reconciliation
+
+Nothing in this section changes historical implementation, verification or owner acceptance. Existing dirty worktrees and uncommitted work remain preserved.
+
+| Existing work | Revised treatment | Explicit boundary |
+|---|---|---|
+| **Phase 30 — Conflict Resolution** | Defer broader native durability and advanced conflict qualification while MVP work takes priority | Preserve implementation and known limitations. Phase 30 remains **IN PROGRESS**; do not mark it accepted. Preserve the P30-Q1 proposal. P30-D2 Option NEW remains an owner preference only. Do not implement tombstone restoration or silently resolve owner decisions. |
+| **Phase 19 M6.3** | Preserve fixture-only work and evidence | Do not claim native crash, power-loss or platform durability qualification. |
+| **Phase 19 M6.4** | Remain paused | No platform capability enablement, no production publication authorization, no native destructive testing. `FILESYSTEM_PUBLICATION_ALLOWLIST` remains `Object.freeze([])`. |
+| **Phase 9A performance review** | Preserve the review and outstanding findings | Phase 9 remains **NEEDS REVIEW**. Do not mark it accepted. Phase 9B remains unauthorized. |
+| **Phase 32 — UX simplification** | Preserve integrated implementation and existing evidence | Do not manufacture formal owner acceptance. Owner sign-off remains pending. |
+| **Phase 30/32 integration** | Preserve as already integrated where evidenced | Do not recreate or merge already-integrated changes. |
+| **Legacy Phase 19 move-safe links** | Preserve as pending/blocked | Do not enable automatic note or folder moves from organization suggestions. |
+| **Phase 33 — Tauri** | Remains planned; not automatically started by this revision | Requires separate prioritization and authorization. |
+| **Phase 34 — Synchronization** | Deferred behind MVP and Stage 5 | Experimental code remains unwired; no production sync, accounts or collaboration claim. |
+| **Plugin runtime P5–P8** | Remains deferred | Metadata-only P0–P4 remains the existing boundary. No executable plugin runtime is authorized. |
+| **Phase 35/36 — Security/performance, release** | Remain planned | Scope, evidence and acceptance are not granted by this revision. |
+
+#### Deferred engineering work
+
+The following work is explicitly deferred for prioritization, not deleted or invalidated:
+
+- Broader Phase 30 native durability and advanced conflict qualification.
+- Phase 30 process-kill, power-loss, external-writer and platform/filesystem qualification.
+- Phase 19 M6.4 native publication qualification and any allowlist change.
+- Phase 9B and further performance implementation.
+- Production online synchronization, Supabase setup, authentication, cloud persistence and workspace membership.
+- Multi-user collaboration, sharing, roles/permissions and activity history.
+- Tauri packaging and desktop release work unless separately prioritized.
+- Plugin runtime/management beyond the existing metadata-only foundation.
+
+Deferred work remains preserved in its existing worktrees, branches and documentation. Deferral does not authorize cleanup, integration or acceptance.
+
+#### Local-first guarantees retained
+
+MVP work must not weaken basic data safety. The following remain required even while advanced native crash and power-loss qualification is deferred:
+
+- Reliable local persistence.
+- Safe file operations and path containment.
+- Explicit error handling and recovery reporting.
+- Data export and backup.
+- Stable record identities.
+- Versioned migrations.
+- Referential integrity.
+- No silent data loss.
+- Clear repository and storage boundaries.
+
+Advanced native crash consistency, power-loss durability and platform/filesystem qualification may be deferred. **Deferred qualification does not mean those guarantees exist, and it does not qualify unsupported environments.** Documentation must continue to distinguish application-level correctness from native durability.
+
+#### Future online architecture principles
+
+These principles guide future planning only. They do not authorize implementation, Supabase setup, authentication or schema changes.
+
+- The UI must not depend directly on filesystem implementation details.
+- Storage access should use defined repository interfaces.
+- Workspace and user identities must be explicit.
+- Database, property and record identities must remain stable.
+- Relations must not depend on filesystem paths.
+- Migrations must be versioned.
+- Authorization must be enforced server-side; client-side filters or public keys are not authorization.
+- Synchronization must have explicit versioning and conflict semantics.
+- Cloud storage must not be treated as a simple file-upload replacement.
+- Supabase is a proposed future platform, not yet an approved implementation commitment.
+
+#### Status and acceptance distinctions
+
+| Classification | Meaning in this roadmap |
+|---|---|
+| **Existing implementation** | Code exists, but it is not automatically accepted or complete. |
+| **Existing verification evidence** | Tests/builds/smokes recorded for a specific scope; evidence remains bounded by its environment and date. |
+| **Owner acceptance** | Explicit owner decision; not inferred from code, tests or an integration branch. |
+| **Proposed future work** | Planned priority or design direction; not implemented or authorized. |
+| **Deferred work** | Preserved but intentionally not prioritized now. |
+| **Blocked work** | Cannot proceed until a named dependency or owner decision is resolved. |
+| **Unauthorized work** | Not permitted by the current owner instruction. |
+
+#### Outstanding owner decisions
+
+1. Define Stage 1–4 exit criteria and the evidence required for MVP acceptance.
+2. Decide when Phase 30 broader qualification resumes and whether the legacy acceptance criteria are current or narrowed.
+3. Decide P30-D2 tombstone restoration semantics and all D2.1–D2.7 questions.
+4. Decide Phase 32 owner sign-off and any remaining accessibility/font limitations.
+5. Confirm Phase 9 remains NEEDS REVIEW and whether Phase 9B is ever authorized.
+6. Keep M6.4 paused and decide any future native durability scope separately.
+7. Decide whether Supabase is an approved future platform after MVP validation.
+8. Define the future identity, workspace, membership, authorization, RLS and data-ownership model before Stage 5 implementation.
+9. Decide whether Tauri, plugin runtime or other deferred work can interrupt the MVP sequence.
 
 ### Phase 27 — Task Management
 
