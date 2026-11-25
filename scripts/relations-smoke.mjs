@@ -162,6 +162,8 @@ try {
   await page.getByRole('table').getByRole('button', { name: /Open related record Task One/ }).first().click();
   await page.getByRole('textbox', { name: 'Note title', exact: true }).waitFor();
   assert.equal(await page.getByRole('textbox', { name: 'Note title', exact: true }).inputValue(), 'Task One');
+  await page.getByRole('button', { name: 'Open note connections', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Connections', exact: true }).waitFor();
   const incoming = page.getByRole('region', { name: 'Incoming database relation records' });
   const sourceLink = incoming.getByRole('button', { name: /Open Project Alpha in Projects, linked through Related tasks/ });
   await sourceLink.waitFor();
