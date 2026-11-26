@@ -5,7 +5,7 @@ import { isDerivedProperty } from '../../src/database/schema';
 import type { RelationReference } from '../../src/database/relations';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { AlertCircle, ArrowDownAZ, ArrowUpAZ, Check, ChevronDown, ChevronRight, Code2, Columns3, Database, ListFilter, Pencil, Plus, RefreshCw, X } from 'lucide-react';
+import { AlertCircle, ArrowDownAZ, ArrowUpAZ, Check, ChevronDown, ChevronRight, Code2, Columns3, Database, ListFilter, Pencil, Plus, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -74,10 +74,19 @@ import {
 } from './database-table';
 import { ApiError, api } from './api';
 import { SidebarToggle } from './SidebarToggle';
-import { diagnoseDatabaseView, type DatabaseView } from '../../src/database/database-view';
+import { diagnoseDatabaseView, MAX_COLUMN_WIDTH, type DatabaseView } from '../../src/database/database-view';
 import { SavedViewControls } from './SavedViewControls';
 import { KanbanView, CalendarView, ListView, GalleryView } from './DatabaseLayouts';
 import { defaultView, groupDatabaseRows, isDateOnly, type ViewConfiguration } from './database-view-layout';
+import {
+  columnOrderMatchesSchema,
+  mergeColumnOrder,
+  moveVisibleColumn,
+  resetColumnOrder,
+  visibleColumnIds,
+} from './database-column-order';
+import { decideRecoveredDateAction, isDefinitiveCreationRejection } from './calendarCreation';
+import { ColumnResizeHandle } from './database/ColumnResizeHandle';
 import { FormulaEditor } from './database/FormulaEditor';
 import { analyzeFormulaDraft, inferFormulaTypes } from './database/formula-editor-model';
 import { DatabaseAutomations } from './DatabaseAutomations';
@@ -93,6 +102,125 @@ function propertyTypeLabel(type: PropertyType): string {
     case 'checkbox': return 'Checkbox';
     default: return `${type.charAt(0).toUpperCase()}${type.slice(1)}`;
   }
+}
+
+export function ColumnOrderControls({
+  properties,
+  order,
+  hiddenPropertyIds,
+  disabled,
+  onToggle,
+  onMove,
+  onShowAll,
+  onReset,
+  widthControls,
+}: {
+  properties: readonly Property[];
+  order: readonly string[];
+  hiddenPropertyIds: ReadonlySet<string>;
+  disabled: boolean;
+  onToggle: (propertyId: string, visible: boolean) => void;
+  onMove: (propertyId: string, delta: -1 | 1) => void;
+  onShowAll: () => void;
+  onReset: () => void;
+  widthControls?: {
+    widths: Readonly<Partial<Record<string, number>>>;
+    onReset: (propertyId: string) => void;
+  };
+}) {
+  const schemaIds = properties.map((property) => property.id);
+  const propertyById = new Map(properties.map((property) => [property.id, property]));
+  const orderedProperties = mergeColumnOrder(schemaIds, order).flatMap((id) => propertyById.get(id) ?? []);
+  const visibleIds = visibleColumnIds(orderedProperties.map((property) => property.id), hiddenPropertyIds);
+  const hiddenCount = orderedProperties.length - visibleIds.length;
+  const resetDisabled = disabled || columnOrderMatchesSchema(visibleColumnIds(schemaIds, hiddenPropertyIds), visibleIds);
+
+  return (
+    <>
+      <div className="flex items-start justify-between gap-3 border-b px-3 py-2.5">
+        <div>
+          <h3 className="text-xs font-semibold">Columns</h3>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">Note title always stays visible.</p>
+        </div>
+        <div className="flex items-center gap-1">
+          <Button type="button" size="xs" variant="ghost" disabled={disabled || hiddenCount === 0} onClick={onShowAll}>
+            Show all
+          </Button>
+          <Button type="button" size="xs" variant="ghost" disabled={resetDisabled} onClick={onReset}>
+            Reset order
+          </Button>
+        </div>
+      </div>
+      <div className="max-h-72 overflow-y-auto p-1" role="group" aria-label="Visible columns">
+        {orderedProperties.map((property) => {
+          const checkboxId = `column-${property.id}`;
+          const visible = !hiddenPropertyIds.has(property.id);
+          const width = widthControls?.widths[property.id];
+          const visibleIndex = visibleIds.indexOf(property.id);
+          const moveUpDisabled = disabled || !visible || visibleIndex <= 0;
+          const moveDownDisabled = disabled || !visible || visibleIndex < 0 || visibleIndex >= visibleIds.length - 1;
+          return (
+            <div key={property.id} className="flex min-h-8 items-center gap-1 rounded-md px-2 py-1 text-xs hover:bg-muted">
+              <Checkbox
+                id={checkboxId}
+                checked={visible}
+                disabled={disabled}
+                onCheckedChange={(checked) => onToggle(property.id, checked === true)}
+              />
+              <label htmlFor={checkboxId} className="min-w-0 flex-1 cursor-pointer break-words">{property.name}</label>
+              {widthControls && width !== undefined ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  className="shrink-0 tabular-nums"
+                  aria-label={`Reset ${property.name} width from ${width} pixels`}
+                  title={`Reset ${property.name} width`}
+                  disabled={disabled}
+                  onClick={() => {
+                    document.getElementById(checkboxId)?.focus();
+                    widthControls.onReset(property.id);
+                  }}
+                >
+                  <RotateCcw data-icon="inline-start" />
+                  {width} px
+                </Button>
+              ) : (
+                <span className="shrink-0 text-[10px] text-muted-foreground">{propertyTypeLabel(property.type)}</span>
+              )}
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                aria-label={`Move ${property.name} up`}
+                title={`Move ${property.name} up`}
+                disabled={moveUpDisabled}
+                onClick={() => onMove(property.id, -1)}
+              >
+                ↑
+              </Button>
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                aria-label={`Move ${property.name} down`}
+                title={`Move ${property.name} down`}
+                disabled={moveDownDisabled}
+                onClick={() => onMove(property.id, 1)}
+              >
+                ↓
+              </Button>
+            </div>
+          );
+        })}
+      </div>
+      {hiddenCount > 0 ? (
+        <p className="border-t px-3 py-2 text-[11px] text-muted-foreground" role="status">
+          {hiddenCount} of {orderedProperties.length} hidden. Hidden columns keep their position here.
+        </p>
+      ) : null}
+    </>
+  );
 }
 
 interface DatabasesViewProps {
@@ -464,9 +592,12 @@ export function DatabasesView({
   const [collapsedGroupIds, setCollapsedGroupIds] = useState<Set<string>>(() => new Set());
   const [filters, setFilters] = useState<DatabaseFilter[]>([]);
   const [hiddenPropertyIds, setHiddenPropertyIds] = useState<Set<string>>(() => new Set());
+  const [columnWidths, setColumnWidths] = useState<Record<string, number>>({});
+  const [columnOrder, setColumnOrder] = useState<string[]>([]);
   const [savedPresentation, setSavedPresentation] = useState<DatabaseView | null>(null);
   const [viewsLoading, setViewsLoading] = useState(true);
-  const [newDatedEntry, setNewDatedEntry] = useState<{ date: string; title: string; noteId?: string; baseHash?: string } | null>(null);
+  const [viewSaving, setViewSaving] = useState(false);
+  const [newDatedEntry, setNewDatedEntry] = useState<{ date: string; title: string; creationId?: string; noteId?: string; baseHash?: string } | null>(null);
   const mutationGeneration = useRef(0);
   const schemaGeneration = useRef(0);
   const schemaTriggerRef = useRef<HTMLElement | null>(null);
@@ -521,8 +652,11 @@ export function DatabasesView({
     setGroupPropertyId(undefined);
     setFilters([]);
     setHiddenPropertyIds(new Set());
+    setColumnOrder([]);
+    setColumnWidths({});
     setSavedPresentation(null);
     setViewsLoading(true);
+    setViewSaving(false);
     setNewDatedEntry(null);
   }, [selected?.id]);
 
@@ -589,20 +723,25 @@ export function DatabasesView({
       tasks: taskProjection?.tasks ?? [],
     });
   }, [displayRows, savedPresentation, selected, taskProjection]);
-  const visibleProperties = useMemo(
-    () => selected === null ? [] : [
-      ...(savedPresentation?.visiblePropertyIds ?? []).flatMap((id) => selected.properties.find((property) => property.id === id) ?? []),
-      ...selected.properties.filter((property) => !savedPresentation?.visiblePropertyIds.includes(property.id)),
-    ].filter((property) => !hiddenPropertyIds.has(property.id)),
-    [hiddenPropertyIds, selected, savedPresentation],
+  const schemaPropertyIds = useMemo(() => selected?.properties.map((property) => property.id) ?? [], [selected]);
+  const effectiveColumnOrder = useMemo(
+    () => mergeColumnOrder(schemaPropertyIds, columnOrder),
+    [columnOrder, schemaPropertyIds],
   );
+  const visibleProperties = useMemo(() => {
+    if (selected === null) return [];
+    const propertyById = new Map(selected.properties.map((property) => [property.id, property]));
+    return effectiveColumnOrder.flatMap((id) => {
+      const property = propertyById.get(id);
+      return property !== undefined && !hiddenPropertyIds.has(id) ? [property] : [];
+    });
+  }, [effectiveColumnOrder, hiddenPropertyIds, selected]);
   const appliedFilterCount = selected === null
     ? 0
     : filters.filter((filter) => {
         const property = selected.properties.find((item) => item.id === filter.propertyId);
         return property !== undefined && isValidFilter(property, filter.operator, filter.value);
       }).length;
-  const hiddenPropertyCount = selected === null ? 0 : selected.properties.length - visibleProperties.length;
   const activeViewType = savedPresentation?.type ?? 'table';
   const viewSettings = activeViewType === 'calendar'
     ? savedPresentation?.settings?.startDatePropertyId !== undefined
@@ -611,8 +750,21 @@ export function DatabasesView({
     : activeViewType === 'kanban'
       ? { groupPropertyId: groupPropertyId ?? savedPresentation?.settings?.groupPropertyId }
       : groupPropertyId === undefined ? {} : { groupPropertyId };
+  const columnsDisabled = saving || stale || viewsLoading || viewSaving;
+  const currentColumnWidths = Object.fromEntries(
+    Object.entries(columnWidths).filter(([id]) => schemaPropertyIds.includes(id)),
+  );
+  const hasColumnWidths = Object.keys(currentColumnWidths).length > 0;
+  const hasStaleColumnWidths = Object.keys(columnWidths).length !== Object.keys(currentColumnWidths).length;
+  const [headerWidths, setHeaderWidths] = useState<Record<string, number>>({});
+  const tableColumns = visibleProperties.map((property) => ({
+    property,
+    width: columnWidths[property.id] ?? Math.max(defaultPropertyWidth(property), headerWidths[property.id] ?? 0),
+  }));
+  const tableMinimum = tableColumns.reduce((total, column) => total + column.width, 200);
   const viewConfiguration: ViewConfiguration = {
-    type: activeViewType, settings: viewSettings,
+    type: activeViewType,
+    settings: activeViewType === 'table' && hasColumnWidths ? { ...viewSettings, columnWidths: currentColumnWidths } : viewSettings,
     sort: sorts[0] ?? { propertyId: sortField, direction: sortDirection },
     sorts,
     filters: filters as DatabaseView['filters'],
@@ -641,6 +793,38 @@ export function DatabasesView({
     return result;
   }, [collapsedGroupIds, displayRows, groupProperty, tableGroups]);
   const tableViewportRef = useRef<HTMLDivElement>(null);
+  const showTable = activeViewType === 'table' && currentRowData !== null && rowsError === null &&
+    viewIssues.length === 0 && (displayRows.length > 0 || visibleProperties.length > 0);
+  useLayoutEffect(() => {
+    const labels = tableViewportRef.current?.querySelectorAll<HTMLElement>('[data-column-label]');
+    if (!showTable || !labels?.length) return;
+    const range = document.createRange();
+
+    function measureLabels() {
+      const widths: Record<string, number> = {};
+      labels?.forEach((label) => {
+        const id = label.getAttribute('data-column-label');
+        const header = label.closest('th');
+        if (id === null || header === null) return;
+        const { paddingLeft, paddingRight } = getComputedStyle(header);
+        range.selectNodeContents(label);
+        widths[id] = Math.min(MAX_COLUMN_WIDTH, Math.ceil(range.getBoundingClientRect().width + parseFloat(paddingLeft) + parseFloat(paddingRight)) + 1);
+      });
+      setHeaderWidths((current) => Object.keys(current).length === Object.keys(widths).length &&
+        Object.entries(widths).every(([id, width]) => current[id] === width) ? current : widths);
+    }
+
+    measureLabels();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measureLabels);
+    labels.forEach((label) => observer.observe(label));
+    document.fonts.addEventListener('loadingdone', measureLabels);
+    return () => {
+      observer.disconnect();
+      document.fonts.removeEventListener('loadingdone', measureLabels);
+    };
+  }, [showTable, visibleProperties]);
+
   const tableVirtualizer = useVirtualizer<HTMLDivElement, HTMLTableRowElement>({
     count: tableItems.length,
     getScrollElement: () => tableViewportRef.current,
@@ -664,6 +848,8 @@ export function DatabasesView({
     setSorts(configuration.sorts ?? [configuration.sort]);
     setFilters(configuration.filters);
     setHiddenPropertyIds(new Set(selected.properties.filter((property) => !configuration.visiblePropertyIds.includes(property.id)).map((property) => property.id)));
+    setColumnWidths(configuration.settings?.columnWidths ?? {});
+    setColumnOrder(mergeColumnOrder(selected.properties.map((property) => property.id), configuration.visiblePropertyIds));
     setEditing(null); setAddOpen(false); setCandidateId(null); setCandidatePropertyId(null); setConfirmedAdd(false);
     setSaving(false); setActionError(null); setActionNotice(null); setActionIssues([]); setStale(false); setNewDatedEntry(null);
   }
@@ -725,6 +911,30 @@ export function DatabasesView({
       else next.add(propertyId);
       return next;
     });
+  }
+
+  function moveColumn(propertyId: string, delta: -1 | 1): void {
+    setColumnOrder((current) => {
+      const order = mergeColumnOrder(schemaPropertyIds, current);
+      return moveVisibleColumn(order, hiddenPropertyIds, propertyId, delta) ?? current;
+    });
+  }
+
+  function resizeColumn(propertyId: string, width: number): void {
+    setColumnWidths((previous) => previous[propertyId] === width ? previous : { ...previous, [propertyId]: width });
+  }
+
+  function resetColumnWidth(propertyId: string): void {
+    setColumnWidths((previous) => {
+      if (!Object.hasOwn(previous, propertyId)) return previous;
+      const next = { ...previous };
+      delete next[propertyId];
+      return next;
+    });
+  }
+
+  function resetColumnOrderState(): void {
+    setColumnOrder(resetColumnOrder(schemaPropertyIds));
   }
 
   function dismissSchemaEditor(): void {
@@ -924,7 +1134,7 @@ export function DatabasesView({
 
   function renderRelatedValue(row: UiDatabaseRow, property: Property) {
     return <div className="flex flex-col gap-1"><RelationValue references={row.relations?.[property.id]} onOpen={openLayoutNote} />
-      {!isDerivedProperty(property) ? <Button size="xs" variant="outline" disabled={saving || editing !== null || hasBlockingRowIssues(row, property)} aria-label={`Edit ${property.name} for ${row.title}`} onClick={() => beginEditing(row.noteId, property, row.values[property.id])}>Edit relations</Button> : <span className="text-xs text-muted-foreground">Reverse · read-only</span>}
+      {!isDerivedProperty(property) ? <Button size="xs" variant="outline" className={cn(activeViewType === 'table' && 'h-auto min-h-6 py-1 whitespace-normal')} disabled={saving || editing !== null || hasBlockingRowIssues(row, property)} aria-label={`Edit ${property.name} for ${row.title}`} onClick={() => beginEditing(row.noteId, property, row.values[property.id])}>Edit relations</Button> : <span className="text-xs text-muted-foreground">Reverse · read-only</span>}
     </div>;
   }
 
@@ -1102,6 +1312,35 @@ export function DatabasesView({
     }
   }
 
+  function datedCreationKey(databaseId: string, propertyId: string): string {
+    return `nodus.calendar.creation:${JSON.stringify([vaultKey, databaseId, propertyId])}`;
+  }
+
+  function openDatedCreation(date: string): void {
+    if (selected === null || layoutProperty?.type !== 'date') return;
+    setActionError(null);
+    datedTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    try {
+      const saved = sessionStorage.getItem(datedCreationKey(selected.id, layoutProperty.id));
+      if (saved !== null) {
+        const pending: unknown = JSON.parse(saved);
+        if (pending === null || typeof pending !== 'object' ||
+            !('date' in pending) || typeof pending.date !== 'string' || !isDateOnly(pending.date) ||
+            !('title' in pending) || typeof pending.title !== 'string' ||
+            ('creationId' in pending && typeof pending.creationId !== 'string')) {
+          throw new Error('Calendar creation draft is invalid.');
+        }
+        const creationId = 'creationId' in pending && typeof pending.creationId === 'string' ? pending.creationId : undefined;
+        setNewDatedEntry({ date: pending.date, title: pending.title, creationId });
+        return;
+      }
+    } catch {
+      setActionError('Could not read the pending Calendar creation. Note creation is unavailable in this tab.');
+      return;
+    }
+    setNewDatedEntry({ date, title: '' });
+  }
+
   async function createDatedNote(): Promise<void> {
     if (selected === null || newDatedEntry === null || layoutProperty?.type !== 'date' || currentRowData === null || saving || viewIssues.length) return;
     const generation = mutationGeneration.current;
@@ -1110,21 +1349,58 @@ export function DatabasesView({
     if (!isDateOnly(draft.date)) { setActionError('Choose a valid calendar date before creating the note.'); return; }
     setSaving(true); setActionError(null); setActionNotice(null);
     try {
+      let reconcile = draft.noteId !== undefined;
+      let noteTitle = draft.title.trim() || 'Untitled note';
       if (!draft.noteId) {
-        const result = await api.createNote({ title: draft.title.trim() || 'Untitled note' });
-        draft.noteId = result.note.id; draft.baseHash = result.note.contentHash;
-        if (!mounted.current) return;
+        const key = datedCreationKey(selected.id, layoutProperty.id);
+        const creationId = draft.creationId ?? crypto.randomUUID();
+        const pending = { date: draft.date, title: draft.title };
+        try {
+          sessionStorage.setItem(key, JSON.stringify({ ...pending, creationId }));
+        } catch {
+          throw new Error('Could not save the Calendar retry draft. No creation request was sent.');
+        }
+        setNewDatedEntry({ ...pending, creationId });
+        let result;
+        try {
+          result = await api.createNote({ title: noteTitle, creation: { id: creationId, vaultPath: vaultKey } });
+        } catch (error) {
+          if (isDefinitiveCreationRejection(error)) {
+            // The server rejected the request without creating a note. Keep the
+            // user's text, but drop the creation lock so it can be corrected.
+            try { sessionStorage.setItem(key, JSON.stringify(pending)); } catch { /* the in-memory draft is still editable */ }
+            if (isCurrent()) setNewDatedEntry(pending);
+          }
+          throw error;
+        }
+        sessionStorage.removeItem(key);
+        draft.creationId = creationId;
+        draft.noteId = result.note.id;
+        draft.baseHash = result.note.contentHash;
+        noteTitle = result.note.title;
+        reconcile = result.replayed === true;
+        if (!mounted.current || !isCurrent()) return;
         onNoteCreated?.(result.note);
-        if (isCurrent()) setNewDatedEntry(draft);
+        setNewDatedEntry(draft);
       }
-      const result = await api.setNoteProperty(draft.noteId, {
+      const current = reconcile ? await api.noteProperties(draft.noteId) : undefined;
+      if (!isCurrent()) return;
+      const currentDate = current?.rows.find((row) => row.databaseId === selected.id)?.values[layoutProperty.id];
+      const hasDateIssue = current?.issues.some((issue) =>
+        (issue.databaseId === undefined || issue.databaseId === selected.id) &&
+        (issue.propertyId === undefined || issue.propertyId === layoutProperty.id)) ?? false;
+      const dateAction = decideRecoveredDateAction(currentDate, hasDateIssue, draft.date);
+      if (dateAction === 'conflict') {
+        throw new Error('The note already has a different or invalid Calendar date. Open the note to review it.');
+      }
+      const result = dateAction === 'keep-current-date' && current !== undefined ? current : await api.setNoteProperty(draft.noteId, {
         databaseId: selected.id, propertyId: layoutProperty.id, value: draft.date,
         baseHash: draft.baseHash ?? '', confirmCreate: true,
       });
       if (!isCurrent()) return;
       const projected = result.rows.find((row) => row.databaseId === selected.id);
       if (projected) setRowData((previous) => previous?.databaseId === selected.id && previous.schemaHash === currentRowData.schemaHash ? {
-        ...previous, rows: [...previous.rows.filter((row) => row.noteId !== draft.noteId), { ...projected, title: draft.title.trim() || 'Untitled note', updatedAt: '', contentHash: result.contentHash, issues: result.issues }],
+        ...previous, rows: [...previous.rows.filter((row) => row.noteId !== draft.noteId), { ...projected, title: noteTitle, updatedAt: '', contentHash: result.contentHash, issues: result.issues }],
       } : previous);
       setNewDatedEntry(null); setActionNotice('Dated note created.');
     } catch (cause) {
@@ -1230,7 +1506,7 @@ export function DatabasesView({
                   </div>
                 </header>
 
-                <SavedViewControls key={`${vaultKey}:${selected.id}`} database={selected} vaultKey={vaultKey} configuration={viewConfiguration} onApply={applySavedView} onReady={() => setViewsLoading(false)} busy={saving || schemaSaving || newDatedEntry !== null} hasNoteDraft={editing !== null || candidateId !== null} />
+                <SavedViewControls key={`${vaultKey}:${selected.id}`} database={selected} vaultKey={vaultKey} configuration={viewConfiguration} onApply={applySavedView} onReady={() => setViewsLoading(false)} busy={saving || schemaSaving || newDatedEntry !== null} hasNoteDraft={editing !== null || candidateId !== null} saving={viewSaving} setSaving={setViewSaving} />
                 {viewConfiguration.type === 'kanban' || viewConfiguration.type === 'calendar' ? <div className="my-3 flex flex-wrap items-center gap-2 text-xs">
                   <span>{viewConfiguration.type === 'kanban' ? 'Group by Select property' : 'Start date property'}</span>
                   <Select
@@ -1286,6 +1562,11 @@ export function DatabasesView({
                     </SelectContent>
                   </Select>
                 </div> : null}
+                {hasStaleColumnWidths && activeViewType === 'table' ? (
+                  <p role="status" className="my-3 text-xs text-muted-foreground">
+                    Widths for missing properties are ignored. Save this view to remove those widths.
+                  </p>
+                ) : null}
                 {viewIssues.length ? <div role="alert" className="my-3 text-xs text-destructive"><p>This view has stale references. Its saved file is preserved. Repair the settings or explicitly reset them before using the view.</p><ul>{viewIssues.map((issue, index) => <li key={index}>{issue.message}</li>)}</ul></div> : null}
 
                 {currentDiagnostics.length > 0 ? (
@@ -1390,7 +1671,7 @@ export function DatabasesView({
 
                 {selected.properties.length === 0 ? (
                   <div className="mx-1 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md bg-muted/50 px-3 py-3 text-xs text-muted-foreground">
-                    <span>This schema has no properties yet. Existing membership is still shown, but notes cannot be added or edited.</span>
+                    <span>This schema has no properties yet. You can still add notes as records.</span>
                     <Button type="button" size="sm" variant="outline" onClick={() => openSchemaEditor(false)} disabled={schemaSaving}>
                       Add a property
                     </Button>
@@ -1568,42 +1849,24 @@ export function DatabasesView({
                             <span className="text-muted-foreground">{visibleProperties.length}/{selected.properties.length}</span>
                           </Button>
                         </PopoverTrigger>
-                        <PopoverContent align="start" aria-label="Columns" className="w-64 p-0">
-                          <div className="flex items-start justify-between gap-3 border-b px-3 py-2.5">
-                            <div>
-                              <h3 className="text-xs font-semibold">Columns</h3>
-                              <p className="mt-0.5 text-[11px] text-muted-foreground">Note title always stays visible.</p>
+                        <PopoverContent align="start" aria-label="Columns" className={cn('max-w-[calc(100vw-2rem)] p-0', activeViewType === 'table' ? 'w-72' : 'w-64')}>
+                          <ColumnOrderControls
+                            properties={selected.properties}
+                            order={effectiveColumnOrder}
+                            hiddenPropertyIds={hiddenPropertyIds}
+                            disabled={columnsDisabled}
+                            onToggle={toggleVisibleProperty}
+                            onMove={moveColumn}
+                            onShowAll={() => setHiddenPropertyIds(new Set())}
+                            onReset={resetColumnOrderState}
+                            widthControls={activeViewType === 'table' ? { widths: columnWidths, onReset: resetColumnWidth } : undefined}
+                          />
+                          {activeViewType === 'table' ? (
+                            <div className="border-t px-3 py-2">
+                              <Button type="button" size="xs" variant="ghost" disabled={columnsDisabled || !hasColumnWidths} onClick={() => setColumnWidths({})}>
+                                Reset widths
+                              </Button>
                             </div>
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="ghost"
-                              disabled={hiddenPropertyCount === 0}
-                              onClick={() => setHiddenPropertyIds(new Set())}
-                            >
-                              Show all
-                            </Button>
-                          </div>
-                          <div className="max-h-72 overflow-y-auto p-1" role="group" aria-label="Visible columns">
-                            {selected.properties.map((property) => {
-                              const checkboxId = `column-${property.id}`;
-                              return (
-                                <div key={property.id} className="flex h-8 items-center gap-2 rounded-md px-2 text-xs hover:bg-muted">
-                                  <Checkbox
-                                    id={checkboxId}
-                                    checked={!hiddenPropertyIds.has(property.id)}
-                                    onCheckedChange={(checked) => toggleVisibleProperty(property.id, checked === true)}
-                                  />
-                                  <label htmlFor={checkboxId} className="min-w-0 flex-1 cursor-pointer truncate">{property.name}</label>
-                                  <span className="shrink-0 text-[10px] text-muted-foreground">{propertyTypeLabel(property.type)}</span>
-                                </div>
-                              );
-                            })}
-                          </div>
-                          {hiddenPropertyCount > 0 ? (
-                            <p className="border-t px-3 py-2 text-[11px] text-muted-foreground" role="status">
-                              {hiddenPropertyCount} of {selected.properties.length} hidden.
-                            </p>
                           ) : null}
                         </PopoverContent>
                       </Popover>
@@ -1655,21 +1918,38 @@ export function DatabasesView({
                     if (!task) throw new Error('Task changed or was removed. Refresh the Calendar.');
                     await api.scheduleTask(task.noteId, { taskId: task.id, scheduledDate: date, baseHash: task.noteContentHash });
                     setTasksReloadVersion((value) => value + 1);
-                  }} visibleProperties={visibleProperties} disabled={saving || stale || editing !== null || rowsLoading} onOpen={openLayoutNote} onEdit={(row, property) => beginEditing(row.noteId, property, row.values[property.id])} formatValue={formatPropertyValue} renderValue={(row, property) => property.type === 'relation' ? renderRelatedValue(row, property) : property.type === 'formula' ? <FormulaValueDisplay row={row} property={property} /> : formatRowPropertyValue(row, property)} onCreate={(date) => { datedTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null; setNewDatedEntry({ date, title: '' }); }} />
+                  }} visibleProperties={visibleProperties} disabled={saving || stale || editing !== null || rowsLoading} onOpen={openLayoutNote} onEdit={(row, property) => beginEditing(row.noteId, property, row.values[property.id])} formatValue={formatPropertyValue} renderValue={(row, property) => property.type === 'relation' ? renderRelatedValue(row, property) : property.type === 'formula' ? <FormulaValueDisplay row={row} property={property} /> : formatRowPropertyValue(row, property)} onCreate={openDatedCreation} />
                 ) : viewConfiguration.type === 'gallery' ? (
                   <GalleryView rows={displayRows} visibleProperties={visibleProperties} disabled={saving || stale || editing !== null} onOpen={openLayoutNote} onEdit={(row, property) => beginEditing(row.noteId, property, row.values[property.id])} formatValue={formatPropertyValue} renderValue={(row, property) => property.type === 'relation' ? renderRelatedValue(row, property) : property.type === 'formula' ? <FormulaValueDisplay row={row} property={property} /> : formatRowPropertyValue(row, property)} />
-                ) : displayRows.length ? (
+                ) : displayRows.length > 0 || visibleProperties.length > 0 ? (
                   <>
                     <p className="mx-1 mt-4 text-[11px] text-muted-foreground xl:hidden">Scroll sideways to see every property column.</p>
                     <div ref={tableViewportRef} role="region" aria-label="Database table records" tabIndex={0} className="mx-1 my-4 max-h-[70vh] overflow-y-auto rounded-md border">
-                      <Table aria-rowcount={displayRows.length + tableGroups.length + 1} className="w-full min-w-[52rem] table-fixed">
+                      <Table aria-rowcount={displayRows.length + tableGroups.length + 1} className="w-full min-w-[52rem] table-fixed"
+                        style={{ minWidth: `max(52rem, ${tableMinimum}px)` }}>
                         <TableCaption className="sr-only">
                           {selected.name} rows. {displayRows.length} of {currentRowData.rows.length} shown.
                         </TableCaption>
                         <TableHeader>
                           <TableRow>
-                            <TableHead className="w-[24%] whitespace-normal">Note</TableHead>
-                            {visibleProperties.map((property) => <TableHead key={property.id} className={cn('whitespace-normal break-words', propertyColumnClass(property))}>{property.name}</TableHead>)}
+                            <TableHead className="whitespace-nowrap">Note</TableHead>
+                            {tableColumns.map(({ property, width }) => (
+                              <TableHead key={property.id} scope="col" aria-label={property.name}
+                                className="relative pr-5"
+                                style={{ width }}
+                              >
+                                <span className="block truncate" title={property.name} data-column-label={property.id}>{property.name}</span>
+                                <ColumnResizeHandle
+                                  key={`${selected.id}:${savedPresentation?.id ?? 'draft'}`}
+                                  name={property.name}
+                                  width={columnWidths[property.id]}
+                                  layoutWidth={width}
+                                  disabled={columnsDisabled}
+                                  onResize={(width) => resizeColumn(property.id, width)}
+                                  onReset={() => resetColumnWidth(property.id)}
+                                />
+                              </TableHead>
+                            ))}
                           </TableRow>
                         </TableHeader>
                         <TableBody>
@@ -1681,7 +1961,7 @@ export function DatabasesView({
                             </TableRow>;
                             const row = item.row;
                             return <TableRow key={item.key} data-index={virtualItem.index} aria-rowindex={item.position + 2} ref={tableVirtualizer.measureElement}>
-                              <TableHead scope="row" className="h-auto w-[24%] p-2 align-top font-normal whitespace-normal">
+                              <TableHead scope="row" className="h-auto p-2 align-top font-normal whitespace-normal">
                                 <Button type="button" variant="link" size="sm" className="h-auto max-w-full justify-start truncate p-0 font-medium" title={row.title} onClick={() => openLayoutNote(row.noteId)}>{row.title}</Button>
                                 <span className="block truncate font-mono text-[10px] text-muted-foreground">{row.path}</span>
                                 {row.issues.length > 0 ? <Badge variant="destructive" className="mt-1">Needs attention</Badge> : null}
@@ -1690,11 +1970,11 @@ export function DatabasesView({
                                 const isEditing = editing?.source === 'row' && editing.noteId === row.noteId && editing.propertyId === property.id;
                                 const displayValue = formatRowPropertyValue(row, property);
                                 return (
-                                  <TableCell key={property.id} className="min-w-0 align-top whitespace-normal">
+                                  <TableCell key={property.id} className="min-w-0 break-words align-top whitespace-normal">
                                     {isEditing && editing ? (
                                       <div className="flex min-w-0 flex-col gap-2">
                                         <PropertyControl relationOptions={currentRowData?.relationCandidates?.[property.relation?.databaseId ?? '']} relationReferences={row.relations?.[property.id]} targetDatabaseName={databases.find((database) => database.id === property.relation?.databaseId)?.name} targetAvailable={databases.some((database) => database.id === property.relation?.databaseId)} databaseId={selected.id} property={property} value={editing.draft} label={`${property.name} for ${row.title}`} onChange={(draft) => setEditing({ ...editing, draft })} />
-                                        <div className="flex gap-1">
+                                        <div className="flex flex-wrap gap-1">
                                           <Button type="button" size="xs" disabled={saving || stale} onClick={() => void submitEdit()}>{saving ? 'Saving…' : 'Save'}</Button>
                                           <Button type="button" size="xs" variant="ghost" disabled={saving} onClick={() => setEditing(null)}>Cancel</Button>
                                         </div>
@@ -1707,10 +1987,16 @@ export function DatabasesView({
                                         className="group/edit flex h-auto min-h-7 w-full items-center justify-between gap-1.5 px-1.5 py-1 text-left font-normal whitespace-normal"
                                         disabled={hasBlockingRowIssues(row, property) || saving || viewsLoading}
                                         aria-label={`Edit ${property.name} for ${row.title}`}
+                                        aria-description={displayValue}
                                         title={hasBlockingRowIssues(row, property) ? 'Resolve structured-data diagnostics before editing this note' : `Edit ${property.name}`}
                                         onClick={() => beginEditing(row.noteId, property, row.values[property.id])}
                                       >
-                                        <span className={cn('min-w-0 text-xs', property.type === 'date' || property.type === 'number' ? 'whitespace-nowrap' : 'break-words', row.values[property.id] === undefined && 'text-muted-foreground')}>{displayValue}</span>
+                                        <span
+                                          className={cn('min-w-0 text-xs', property.type === 'date' || property.type === 'number'
+                                            ? 'truncate'
+                                            : 'break-words', row.values[property.id] === undefined && 'text-muted-foreground')}
+                                          title={displayValue}
+                                        >{displayValue}</span>
                                         <Pencil className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover/edit:opacity-70 group-focus-visible/edit:opacity-70 max-sm:opacity-60" aria-hidden="true" />
                                       </Button>
                                     )}
@@ -1724,7 +2010,9 @@ export function DatabasesView({
                       </Table>
                     </div>
                   </>
-                ) : (
+                ) : null}
+
+                {activeViewType === 'table' && viewIssues.length === 0 && rowsError === null && currentRowData !== null && displayRows.length === 0 ? (
                   <div className="mx-1 my-4 flex min-h-28 flex-col items-center justify-center rounded-md border border-dashed px-4 py-5 text-center">
                     <h3 className="text-sm font-medium">{currentRowData.rows.length > 0 ? 'No rows match these filters' : notes.length === 0 ? 'No notes in this vault yet' : 'No notes in this database yet'}</h3>
                     <p className="mt-1 max-w-[46ch] text-xs leading-relaxed text-muted-foreground">
@@ -1742,16 +2030,16 @@ export function DatabasesView({
                       </Button>
                     ) : null}
                   </div>
-                )}
+                ) : null}
 
                 {rowsLoading && currentRowData !== null ? <p className="mx-1 mb-3 text-xs text-muted-foreground" role="status">Refreshing rows…</p> : null}
                 <Dialog open={newDatedEntry !== null} onOpenChange={(open) => { if (!open && !saving) setNewDatedEntry(null); }}><DialogContent showCloseButton={!saving} onCloseAutoFocus={(event) => { event.preventDefault(); if (datedTriggerRef.current?.isConnected) datedTriggerRef.current.focus(); }} onEscapeKeyDown={(event) => { if (saving) event.preventDefault(); }} onPointerDownOutside={(event) => { if (saving) event.preventDefault(); }}>
-                  <DialogHeader><DialogTitle>Create a dated note</DialogTitle><DialogDescription>This creates a Markdown note and explicitly adds it to this database with a date. A failed date write keeps the new note for inspection.</DialogDescription></DialogHeader>
-                  <label className="flex flex-col gap-1 text-xs">Title<Input value={newDatedEntry?.title ?? ''} disabled={saving || !!newDatedEntry?.noteId} onChange={(event) => { const title = event.currentTarget.value; setNewDatedEntry((previous) => previous === null ? null : { ...previous, title }); }} /></label>
-                  <label className="flex flex-col gap-1 text-xs">Date<Input type="date" value={newDatedEntry?.date ?? ''} disabled={saving || !!newDatedEntry?.noteId} onChange={(event) => { const date = event.currentTarget.value; setNewDatedEntry((previous) => previous === null ? null : { ...previous, date }); }} /></label>
+                  <DialogHeader><DialogTitle>Create a dated note</DialogTitle><DialogDescription>This creates a Markdown note and explicitly adds it to this database with a date. A failed date write keeps the new note for inspection. If creation was interrupted, reopening a date in this Calendar resumes the pending note.</DialogDescription></DialogHeader>
+                  <label className="flex flex-col gap-1 text-xs">Title<Input value={newDatedEntry?.title ?? ''} disabled={saving || !!newDatedEntry?.creationId} onChange={(event) => { const title = event.currentTarget.value; setNewDatedEntry((previous) => previous === null ? null : { ...previous, title }); }} /></label>
+                  <label className="flex flex-col gap-1 text-xs">Date<Input type="date" value={newDatedEntry?.date ?? ''} disabled={saving || !!newDatedEntry?.creationId} onChange={(event) => { const date = event.currentTarget.value; setNewDatedEntry((previous) => previous === null ? null : { ...previous, date }); }} /></label>
                   {actionError ? <p role="alert" className="text-xs text-destructive">{actionError}</p> : null}
                   {newDatedEntry?.noteId ? <Button variant="link" onClick={() => onOpenNote(newDatedEntry.noteId!)}>Open created note</Button> : null}
-                  <DialogFooter><Button variant="outline" disabled={saving} onClick={() => setNewDatedEntry(null)}>Close</Button><Button disabled={saving || stale || !newDatedEntry?.date} onClick={() => void createDatedNote()}>{saving ? 'Creating…' : newDatedEntry?.noteId ? 'Retry date assignment' : 'Create note and add date'}</Button></DialogFooter>
+                  <DialogFooter><Button variant="outline" disabled={saving} onClick={() => setNewDatedEntry(null)}>Close</Button><Button disabled={saving || stale || !newDatedEntry?.date} onClick={() => void createDatedNote()}>{saving ? 'Creating…' : newDatedEntry?.noteId ? 'Retry date assignment' : newDatedEntry?.creationId ? 'Retry note creation' : 'Create note and add date'}</Button></DialogFooter>
                 </DialogContent></Dialog>
               </article>
             </div>
@@ -1974,17 +2262,17 @@ export function DatabaseSelectorItem({
   );
 }
 
-function propertyColumnClass(property: Property): string {
+function defaultPropertyWidth(property: Property): number {
   switch (property.type) {
-    case 'text': return 'w-[22%]';
+    case 'text': return 184;
     case 'select':
     case 'multi-select':
-    case 'relation': return 'w-[15%]';
-    case 'date':
+    case 'relation': return 125;
+    case 'date': return 136;
     case 'rollup':
-    case 'formula': return 'w-[13%]';
-    case 'number': return 'w-[11%]';
-    case 'checkbox': return 'w-[10%]';
+    case 'formula': return 108;
+    case 'number': return 104;
+    case 'checkbox': return 84;
   }
 }
 

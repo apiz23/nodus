@@ -1,6 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
@@ -9,9 +9,10 @@ import type { DatabaseDefinition } from '../src/database/schema.js';
 import { createNote, type Note } from '../src/domain/note.js';
 import { parseNote, serializeNote } from '../src/format/note-format.js';
 import { createBackup } from '../src/storage/backup/backup.js';
+import { COPY_OPERATION_JOURNAL_DIR } from '../src/storage/fs/copy-operation-journal.js';
 import { FileSystemVault } from '../src/storage/fs/vault.js';
 import { createLocalApiMiddleware, type LocalApiOptions } from '../src/ui-server/api.js';
-import type { UiDatabase, UiNote, UiVaultPickResult, UiVaultStatus } from '../src/ui-server/dto.js';
+import type { UiCreateNoteResponse, UiDatabase, UiNote, UiVaultPickResult, UiVaultStatus } from '../src/ui-server/dto.js';
 import { readLastVaultPreference, writeLastVaultPreference } from '../src/ui-server/app-preferences.js';
 import { withTempDir } from './tmp.js';
 
@@ -524,6 +525,136 @@ describe('local UI API', () => {
 
         const notes = await json<{ notes: Array<{ id: string }> }>(started.base, '/api/notes');
         expect(notes.body.notes[0]?.id).toBe(N1);
+      } finally {
+        await stopApi(started);
+      }
+    });
+  });
+
+  it('reuses the same persisted creation across concurrent retries and API restart', async () => {
+    await withTempDir(async (root) => {
+      const vaultPath = join(await realpath(root), 'vault');
+      const input = { title: 'Retryable note', creation: { id: N1, vaultPath } };
+      const post = (base: string, body = input) =>
+        json<UiCreateNoteResponse>(base, '/api/notes', { method: 'POST', body });
+      const first = await startApi(vaultPath);
+      try {
+        const attempts = await Promise.all([post(first.base), post(first.base), post(first.base)]);
+        expect(attempts.filter(({ body }) => body.replayed === true)).toHaveLength(2);
+        for (const attempt of attempts) {
+          expect(attempt.status).toBe(201);
+          expect(attempt.body.note.id).toBe(N1);
+          expect(attempt.body.note.contentHash).toBe(attempts[0]?.body.note.contentHash);
+        }
+      } finally {
+        await stopApi(first);
+      }
+      const restarted = await startApi(vaultPath);
+      try {
+        const replay = await post(restarted.base);
+        expect(replay.body.note.id).toBe(N1);
+        expect(replay.body.replayed).toBe(true);
+        expect((await post(restarted.base, { ...input, title: 'Different request' })).status).toBe(409);
+        expect((await post(restarted.base, { ...input, creation: { ...input.creation, vaultPath: root } })).status).toBe(409);
+        const ordinary = await json<{ note: UiNote }>(restarted.base, '/api/notes', {
+          method: 'POST', body: { title: input.title },
+        });
+        expect(ordinary.status).toBe(201);
+        expect(ordinary.body.note.id).not.toBe(N1);
+        expect((await post(restarted.base, { ...input, creation: { id: ordinary.body.note.id, vaultPath } })).status).toBe(409);
+        const list = await json<{ notes: UiNote[] }>(restarted.base, '/api/notes');
+        expect(list.body.notes.map(({ id }) => id).sort()).toEqual([N1, ordinary.body.note.id].sort());
+      } finally {
+        await stopApi(restarted);
+      }
+    });
+  });
+
+  it('rejects an over-limit creation title without persisting a note, then accepts the corrected draft', async () => {
+    await withTempDir(async (root) => {
+      const vaultPath = join(await realpath(root), 'vault');
+      const started = await startApi(vaultPath);
+      try {
+        const creation = { id: N1, vaultPath };
+        const rejected = await json<{ error: { code: string } }>(started.base, '/api/notes', {
+          method: 'POST',
+          body: { title: 'x'.repeat(201), creation },
+        });
+        expect(rejected.status).toBe(400);
+        expect(rejected.body.error.code).toBe('INVALID_INPUT');
+        expect((await json(started.base, `/api/notes/${N1}`)).status).toBe(404);
+
+        const corrected = await json<UiCreateNoteResponse>(started.base, '/api/notes', {
+          method: 'POST',
+          body: { title: 'Corrected title', creation: { id: N2, vaultPath } },
+        });
+        expect(corrected.status).toBe(201);
+        expect(corrected.body.note.title).toBe('Corrected title');
+        expect(corrected.body.replayed).toBeUndefined();
+        const notes = await json<{ notes: UiNote[] }>(started.base, '/api/notes');
+        expect(notes.body.notes.map(({ title }) => title)).toEqual(['Corrected title']);
+      } finally {
+        await stopApi(started);
+      }
+    });
+  });
+
+  it('never reapplies stale creation-date intent over a newer manual date', async () => {
+    const DATE_DB = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const DATE_PROP = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const dateDatabase: DatabaseDefinition = {
+      id: DATE_DB,
+      name: 'Calendar',
+      properties: [{ id: DATE_PROP, name: 'Date', type: 'date' }],
+    };
+    await withTempDir(async (root) => {
+      const vaultPath = join(await realpath(root), 'vault');
+      const vault = await FileSystemVault.open(vaultPath);
+      await vault.createDatabase(dateDatabase);
+      const started = await startApi(vaultPath);
+      const input = { title: 'Replay date', creation: { id: N1, vaultPath } };
+      const create = () => json<UiCreateNoteResponse>(started.base, '/api/notes', { method: 'POST', body: input });
+      const setDate = (value: string, baseHash: string) => json<{
+        contentHash: string;
+        rows: Array<{ values: Record<string, unknown> }>;
+      }>(started.base, `/api/notes/${N1}/properties`, {
+        method: 'PUT',
+        body: { databaseId: DATE_DB, propertyId: DATE_PROP, value, baseHash, confirmCreate: true },
+      });
+      const date = async () => {
+        const projection = await json<{ rows: Array<{ databaseId: string; values: Record<string, unknown> }> }>(
+          started.base,
+          `/api/notes/${N1}/properties`,
+        );
+        return projection.body.rows.find(({ databaseId }) => databaseId === DATE_DB)?.values[DATE_PROP];
+      };
+      try {
+        const created = await create();
+        expect(created.status).toBe(201);
+        const creationHash = created.body.note.contentHash;
+        const dateA = await setDate('2028-02-29', creationHash);
+        expect(dateA.status).toBe(200);
+
+        const replayA = await create();
+        expect(replayA.status).toBe(201);
+        expect(replayA.body.note.id).toBe(N1);
+        expect(replayA.body.replayed).toBe(true);
+        expect(await date()).toBe('2028-02-29');
+
+        const dateB = await setDate('2028-03-01', dateA.body.contentHash);
+        expect(dateB.status).toBe(200);
+        const replayB = await create();
+        expect(replayB.status).toBe(201);
+        expect(replayB.body.note.id).toBe(N1);
+        expect(replayB.body.replayed).toBe(true);
+        expect(await date()).toBe('2028-03-01');
+
+        const stale = await setDate('2028-02-29', creationHash);
+        expect(stale.status).toBe(409);
+        expect((stale.body as unknown as { error: { code: string } }).error.code).toBe('STALE_WRITE');
+        expect(await date()).toBe('2028-03-01');
+        const notes = await json<{ notes: UiNote[] }>(started.base, '/api/notes');
+        expect(notes.body.notes.filter(({ title }) => title === 'Replay date').map(({ id }) => id)).toEqual([N1]);
       } finally {
         await stopApi(started);
       }
@@ -2162,6 +2293,70 @@ describe('backup and restore API routes', () => {
     }
   }
 
+  async function createCompletedImport(started: StartedApi, root: string): Promise<string> {
+    const source = join(root, 'legacy-import');
+    await mkdir(join(source, 'notes'), { recursive: true });
+    await writeFile(
+      join(source, 'notes', 'imported.md'),
+      serializeNote(createNote({ id: N3, title: 'Imported note', path: 'notes/imported.md', body: 'Imported\n', now: NOW })),
+      'utf8',
+    );
+
+    const preview = await json<{ previewId: string; resources: Array<{ kind: string; id: string; path: string }> }>(
+      started.base,
+      '/api/import/preview',
+      { method: 'POST', body: { dir: source } },
+    );
+    expect(preview.status).toBe(200);
+    const decisions = preview.body.resources.map((resource) => ({ ...resource, choice: 'add' }));
+    const execution = await json<{ operationId: string; state: string }>(
+      started.base,
+      '/api/import/execute',
+      { method: 'POST', body: { previewId: preview.body.previewId, confirm: true, decisions } },
+    );
+    expect(execution.status).toBe(200);
+    expect(execution.body.state).toBe('completed');
+    return execution.body.operationId;
+  }
+
+  async function setImportJournalState(
+    journalPath: string,
+    state: 'publishing' | 'recovery-required' | 'corrupt',
+  ): Promise<void> {
+    if (state === 'corrupt') {
+      await writeFile(journalPath, '{malformed', 'utf8');
+      return;
+    }
+    const journal: Record<string, unknown> = JSON.parse(await readFile(journalPath, 'utf8'));
+    delete journal.integritySha256;
+    journal.state = state;
+    journal.updatedAt = NOW;
+    if (state === 'recovery-required') {
+      journal.failure = { code: 'RECOVERY_REQUIRED', message: 'Test recovery-required state.' };
+    }
+    const integritySha256 = createHash('sha256').update(JSON.stringify(journal), 'utf8').digest('hex');
+    await writeFile(journalPath, JSON.stringify({ ...journal, integritySha256 }, null, 2) + '\n', 'utf8');
+  }
+
+  async function vaultTreeInventory(root: string, relative = ''): Promise<string[]> {
+    const directory = relative === '' ? root : join(root, relative);
+    const entries = await readdir(directory, { withFileTypes: true });
+    const inventory: string[] = [];
+    for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
+      const path = relative === '' ? entry.name : relative + '/' + entry.name;
+      if (entry.isDirectory()) {
+        inventory.push('directory:' + path);
+        inventory.push(...await vaultTreeInventory(root, path));
+      } else if (entry.isFile()) {
+        const digest = createHash('sha256').update(await readFile(join(root, path))).digest('hex');
+        inventory.push('file:' + path + ':' + digest);
+      } else {
+        inventory.push((entry.isSymbolicLink() ? 'symlink:' : 'other:') + path);
+      }
+    }
+    return inventory;
+  }
+
   it('creates a backup and validates it over HTTP', async () => {
     await withTempDir(async (dir) => {
       const vaultPath = join(dir, 'vault');
@@ -2426,6 +2621,135 @@ describe('backup and restore API routes', () => {
         expect(overwritten.body).toEqual({ notes: 1, databases: 1, databaseViews: 0 });
       } finally {
         await stopApi(started);
+      }
+    });
+  });
+
+  const unresolvedImportJournalCases: Array<{
+    label: string;
+    journalState: 'publishing' | 'recovery-required' | 'corrupt';
+    reportedState: 'publishing' | 'recovery-required' | 'corrupt';
+  }> = [
+    { label: 'pending publishing', journalState: 'publishing', reportedState: 'publishing' },
+    { label: 'recovery-required', journalState: 'recovery-required', reportedState: 'recovery-required' },
+    { label: 'corrupt', journalState: 'corrupt', reportedState: 'corrupt' },
+  ];
+
+  it.each(unresolvedImportJournalCases)(
+    'rejects restore without writes for a $label import journal',
+    async ({ journalState, reportedState }) => {
+      await withTempDir(async (dir) => {
+        const backupSource = await seedBackupVault(join(dir, 'backup-source'));
+        const backupDir = join(dir, 'restore-backup');
+        try {
+          await createBackup(backupSource, backupDir);
+        } finally {
+          backupSource.dispose();
+        }
+
+        const vaultPath = join(dir, 'vault');
+        const active = await FileSystemVault.open(vaultPath);
+        await active.createNote(
+          createNote({ id: N2, title: 'Preserved marker', path: 'notes/marker.md', body: 'Keep unchanged\n', now: NOW }),
+        );
+        const started = await startApi(vaultPath);
+        try {
+          const operationId = await createCompletedImport(started, dir);
+          const journalPath = join(vaultPath, '.nodus-import-transactions', operationId, 'journal.json');
+          await setImportJournalState(journalPath, journalState);
+          const before = await vaultTreeInventory(vaultPath);
+
+          const restore = await json<ErrorBody>(started.base, '/api/restore', {
+            method: 'POST',
+            body: { dir: backupDir },
+          });
+          expect(restore.status).toBe(500);
+          expect(restore.body.error.code).toBe('PARTIAL_WRITE');
+          expect(restore.body.error.message).toMatch(/incomplete or corrupt import transaction/i);
+
+          const operations = await json<{ operations: Array<{ state: string }> }>(started.base, '/api/import/operations');
+          expect(operations.status).toBe(200);
+          expect(operations.body.operations).toMatchObject([{ state: reportedState }]);
+          expect(await vaultTreeInventory(vaultPath)).toEqual(before);
+          expect(await pathExists(join(vaultPath, 'notes/a.md'))).toBe(false);
+          expect(await pathExists(join(vaultPath, 'databases/' + DB1 + '.json'))).toBe(false);
+        } finally {
+          await stopApi(started);
+          active.dispose();
+        }
+      });
+    },
+  );
+
+  it('blocks restore for a prepared copy and allows it after cancellation', async () => {
+    await withTempDir(async (dir) => {
+      const backupSource = await seedBackupVault(join(dir, 'backup-source'));
+      const backupDir = join(dir, 'backup');
+      await createBackup(backupSource, backupDir);
+      backupSource.dispose();
+
+      const vaultPath = join(dir, 'vault');
+      const vault = await FileSystemVault.open(vaultPath);
+      await vault.createNote(createNote({ id: N2, title: 'Marker', path: 'notes/marker.md', body: 'Keep', now: NOW }));
+      const copy = await vault.previewNoteCopy(N2, 'notes/copy.md');
+      const prepared = await vault.confirmNoteCopy(copy.token);
+      const started = await startApi(vaultPath);
+      try {
+        const before = await vaultTreeInventory(vaultPath);
+        const restore = () => json<ErrorBody>(started.base, '/api/restore', { method: 'POST', body: { dir: backupDir } });
+        const blocked = await restore();
+        expect(blocked.status).toBe(500);
+        expect(blocked.body.error.code).toBe('PARTIAL_WRITE');
+        expect(blocked.body.error.message).toMatch(/unresolved or corrupt note-copy operation/i);
+        expect(await vaultTreeInventory(vaultPath)).toEqual(before);
+        await vault.cancelPreparedCopyOperation(prepared.operationId);
+        expect((await restore()).status).toBe(200);
+        expect(await pathExists(join(vaultPath, 'notes/copy.md'))).toBe(false);
+      } finally {
+        await stopApi(started);
+        vault.dispose();
+      }
+    });
+  });
+
+  it.each(['corrupt', 'recovery-required'] as const)('rejects the restore endpoint without writes for a %s copy journal', async (state) => {
+    await withTempDir(async (dir) => {
+      const backupSource = await seedBackupVault(join(dir, 'backup-source'));
+      const backupDir = join(dir, 'backup');
+      await createBackup(backupSource, backupDir);
+      backupSource.dispose();
+
+      const vaultPath = join(dir, 'vault');
+      const vault = await FileSystemVault.open(vaultPath);
+      const marker = createNote({ id: N2, title: 'Marker', path: 'notes/marker.md', body: 'Keep', now: NOW });
+      await vault.createNote(marker);
+      const copy = await vault.previewNoteCopy(marker.id, 'notes/copy.md');
+      const prepared = await vault.confirmNoteCopy(copy.token);
+      if (state === 'corrupt') {
+        await writeFile(join(vaultPath, COPY_OPERATION_JOURNAL_DIR, 'operations', prepared.operationId, 'event-000000.json'), '{corrupt');
+      } else {
+        await writeFile(join(vaultPath, marker.path), `${serializeNote(marker)}\nexternal change\n`, 'utf8');
+        await expect(vault.recoverCopyOperations()).resolves.toMatchObject({ needsReview: 1, unresolved: true });
+      }
+
+      const started = await startApi(vaultPath);
+      try {
+        const before = await vaultTreeInventory(vaultPath);
+        const restore = await json<ErrorBody>(started.base, '/api/restore', {
+          method: 'POST',
+          body: { dir: backupDir },
+        });
+        expect(restore.status).toBe(500);
+        expect(restore.body.error.code).toBe('PARTIAL_WRITE');
+        expect(restore.body.error.message).toMatch(/unresolved or corrupt note-copy operation/i);
+        expect(await vaultTreeInventory(vaultPath)).toEqual(before);
+        expect(await pathExists(join(vaultPath, 'notes/a.md'))).toBe(false);
+        expect(await pathExists(join(vaultPath, `databases/${DB1}.json`))).toBe(false);
+        await expect(vault.listCopyOperations()).resolves.toMatchObject([{ operationId: prepared.operationId, state: state === 'corrupt' ? 'Corrupt' : 'NeedsReview' }]);
+        await expect(vault.listImportOperations()).resolves.toEqual([]);
+      } finally {
+        await stopApi(started);
+        vault.dispose();
       }
     });
   });
