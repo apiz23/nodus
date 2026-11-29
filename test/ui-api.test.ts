@@ -2681,7 +2681,9 @@ describe('backup and restore API routes', () => {
     },
   );
 
-  it('blocks restore for a prepared copy and allows it after cancellation', async () => {
+  // Note-copy journaling fails closed on Windows, so a prepared journal cannot
+  // be created there. Covered by test/storage-copy-operation-journal.test.ts.
+  it.skipIf(process.platform === 'win32')('blocks restore for a prepared copy and allows it after cancellation', async () => {
     await withTempDir(async (dir) => {
       const backupSource = await seedBackupVault(join(dir, 'backup-source'));
       const backupDir = join(dir, 'backup');
@@ -2712,7 +2714,7 @@ describe('backup and restore API routes', () => {
     });
   });
 
-  it.each(['corrupt', 'recovery-required'] as const)('rejects the restore endpoint without writes for a %s copy journal', async (state) => {
+  it.skipIf(process.platform === 'win32').each(['corrupt', 'recovery-required'] as const)('rejects the restore endpoint without writes for a %s copy journal', async (state) => {
     await withTempDir(async (dir) => {
       const backupSource = await seedBackupVault(join(dir, 'backup-source'));
       const backupDir = join(dir, 'backup');

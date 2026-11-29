@@ -21,6 +21,27 @@ const REPORT_ISSUES_MAX = 32;
 const DEFAULT_SCAN_BUDGET_MS = 10_000;
 const DEFAULT_SCAN_MAX_ENTRIES = 50_000;
 
+/**
+ * The copy journal's durability contract needs two things this platform does
+ * not provide: a flush of directory entries after create/publish, and POSIX
+ * permission bits that prove journal evidence is private. Node returns EPERM
+ * for directory handles on Windows, and NTFS reports `0666` regardless of the
+ * requested mode, so both checks fail. Journal writes therefore stop before
+ * anything is created instead of reporting a durability guarantee that does
+ * not exist. Reading an existing journal stays available so evidence copied
+ * from another platform is still surfaced and still blocks transfers.
+ */
+export function assertCopyJournalDurabilitySupported(
+  platform: NodeJS.Platform = process.platform,
+): void {
+  if (platform !== 'win32') return;
+  throw new StorageError(
+    'UNSUPPORTED_PLATFORM',
+    'Note-copy journaling needs durable directory sync and POSIX permission checks, which Windows does not provide. Note-copy confirmation, cancellation, and journal recovery are unavailable here; nothing was written.',
+    { path: COPY_OPERATION_JOURNAL_DIR, details: { paths: [COPY_OPERATION_JOURNAL_DIR] } },
+  );
+}
+
 export interface CopyJournalBudget {
   count: number;
   readonly max?: number;
@@ -171,6 +192,7 @@ export class CopyOperationJournal {
 
   /** Must be called while holding withVaultRootLock for this root. */
   async prepare(input: CopyOperationPlanInput): Promise<{ operationId: string; state: 'Prepared' }> {
+    assertCopyJournalDurabilitySupported();
     validatePlanInput(input);
     const identity = await this.ensureIdentity();
     await this.assertNoUnresolved();
@@ -222,6 +244,13 @@ export class CopyOperationJournal {
    * this implementation writes neither and cannot verify their effects.
    */
   async recover(validatePrepared: (plan: CopyOperationPlan) => Promise<boolean>): Promise<CopyOperationRecoveryReport> {
+    // Recovery re-syncs records and appends review states. With no journal on
+    // disk there is nothing to recover; with evidence present the durability
+    // contract applies, so unsupported platforms fail closed instead of
+    // claiming recovery succeeded.
+    if ((await this.lstatOrMissing(join(this.#root, COPY_OPERATION_JOURNAL_DIR))) !== undefined) {
+      assertCopyJournalDurabilitySupported();
+    }
     const counters = { scanned: 0, prepared: 0, terminal: 0, needsReview: 0, unresolved: false, issues: [] as string[], issuesTruncated: false };
     const identity = await this.readIdentity();
     if (identity === undefined) {
@@ -342,6 +371,7 @@ export class CopyOperationJournal {
   }
 
   async cancel(operationId: string, proveNoEffect: (plan: CopyOperationPlan) => Promise<boolean>) {
+    assertCopyJournalDurabilitySupported();
     if (!isUuidV4(operationId)) throw new StorageError('INVALID_INPUT', 'Invalid copy operation ID.');
     let selected: OperationInspection | undefined;
     await this.visitOperations(async (operation) => {
