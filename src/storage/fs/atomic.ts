@@ -5,6 +5,33 @@ import { dirname, join } from 'node:path';
 import { TEMP_PREFIX } from './layout.js';
 
 /**
+ * Windows rejects a replace-rename with `EPERM`/`EACCES`/`EBUSY` while any
+ * handle still holds the target, including a brief hold by a virus scanner or
+ * indexer. POSIX allows the same rename, so only Windows retries, and only for
+ * a bounded budget before surfacing the original error.
+ */
+const WINDOWS_RENAME_RETRY_DELAYS_MS: readonly number[] = [50, 100, 200, 400, 800];
+
+async function renameReplacingTarget(source: string, target: string): Promise<void> {
+  if (process.platform !== 'win32') {
+    await rename(source, target);
+    return;
+  }
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rename(source, target);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      const transient = code === 'EPERM' || code === 'EACCES' || code === 'EBUSY';
+      const delay = WINDOWS_RENAME_RETRY_DELAYS_MS[attempt];
+      if (!transient || delay === undefined) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
+
+/**
  * Writes a file through a temporary sibling and an atomic rename.
  *
  * Readers never observe a half-written target. Temporary-file cleanup is best
@@ -32,7 +59,7 @@ export async function writeFileAtomic(
     // Import recovery may persist the temporary inode before rename so a crash
     // immediately after replacement can still prove which bytes it published.
     await options.beforeRename?.(temporary);
-    await rename(temporary, target);
+    await renameReplacingTarget(temporary, target);
     await syncDirectory(directory);
   } catch (error) {
     if (handle !== undefined) await handle.close().catch(() => undefined);

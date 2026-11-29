@@ -14,6 +14,7 @@ import { exportVault } from '../src/storage/portable/export.js';
 import {
   CopyOperationJournal,
   COPY_OPERATION_JOURNAL_DIR,
+  assertCopyJournalDurabilitySupported,
   isLegalCopyOperationTransition,
   type CopyOperationPlanInput,
   type CopyOperationState,
@@ -265,7 +266,49 @@ async function clonePreparedRecord(root: string, operationId: string): Promise<s
   return newId;
 }
 
-describe('copy operation journal state machine', () => {
+describe('copy journal platform support', () => {
+  async function withPlatform<T>(platform: NodeJS.Platform, run: () => Promise<T>): Promise<T> {
+    const original = Object.getOwnPropertyDescriptor(process, 'platform');
+    Object.defineProperty(process, 'platform', { configurable: true, value: platform });
+    try {
+      return await run();
+    } finally {
+      if (original) Object.defineProperty(process, 'platform', original);
+    }
+  }
+
+  it('fails closed on Windows before creating any journal evidence', async () => {
+    const { root } = await tempRoot('nodus-copy-platform-');
+    await withPlatform('win32', async () => {
+      await expect(underLock(root, () => new CopyOperationJournal(root).prepare(planInput())))
+        .rejects.toMatchObject({ code: 'UNSUPPORTED_PLATFORM', path: COPY_OPERATION_JOURNAL_DIR });
+      await expect(lstat(join(root, COPY_OPERATION_JOURNAL_DIR))).rejects.toMatchObject({ code: 'ENOENT' });
+    });
+  });
+
+  it('reports journal durability as supported only on POSIX platforms', () => {
+    expect(() => assertCopyJournalDurabilitySupported('linux')).not.toThrow();
+    expect(() => assertCopyJournalDurabilitySupported('darwin')).not.toThrow();
+    expect(() => assertCopyJournalDurabilitySupported('win32')).toThrow(/Windows/);
+  });
+
+  it('still surfaces existing journal evidence on Windows instead of calling it unsupported', async () => {
+    const { root } = await tempRoot('nodus-copy-platform-read-');
+    await createIdentityOnlyJournal(root);
+    await withPlatform('win32', async () => {
+      await expect(underLock(root, () => new CopyOperationJournal(root).list()))
+        .rejects.toMatchObject({ code: 'PARTIAL_WRITE', path: COPY_OPERATION_JOURNAL_DIR });
+      await expect(underLock(root, () => new CopyOperationJournal(root).cancel(randomUUID(), async () => true)))
+        .rejects.toMatchObject({ code: 'UNSUPPORTED_PLATFORM', path: COPY_OPERATION_JOURNAL_DIR });
+      await expect(underLock(root, () => new CopyOperationJournal(root).recover(async () => true)))
+        .rejects.toMatchObject({ code: 'UNSUPPORTED_PLATFORM', path: COPY_OPERATION_JOURNAL_DIR });
+    });
+  });
+});
+
+// Journal durability is defined by POSIX directory flushes and permission bits;
+// Windows fails closed by design, covered by the platform-support block above.
+describe.skipIf(process.platform === 'win32')('copy operation journal state machine', () => {
   it('fails closed for a valid existing identity with no operations directory or known operation', async () => {
     const { root } = await tempRoot();
     const identity = await createIdentityOnlyJournal(root);
@@ -982,7 +1025,7 @@ describe('copy operation journal state machine', () => {
   });
 });
 
-describe('Phase 19 unresolved-operation gates', () => {
+describe.skipIf(process.platform === 'win32')('Phase 19 unresolved-operation gates', () => {
   async function vaultWithPreparedCopy() {
     const { parent, root } = await tempRoot('nodus-copy-gates-');
     const vault = await FileSystemVault.open(root);

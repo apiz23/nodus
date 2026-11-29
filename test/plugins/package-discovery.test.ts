@@ -108,7 +108,9 @@ describe('plugin package discovery and inventory', () => {
       process.stdout.write(`package inventory profile: creation=${creationElapsed.toFixed(1)}ms validation=${validationElapsed.toFixed(1)}ms inventory=${inventoryElapsed.toFixed(1)}ms\n`);
     }
     expect(excessive.diagnostics.some((item) => item.code === 'PACKAGE_FILE_LIMIT_EXCEEDED')).toBe(true);
-  });
+    // Creating and statting 2,001 files takes several seconds on Windows NTFS,
+    // so this fixture needs more than Vitest's 5s default.
+  }, 60_000);
 
   it('returns a structured diagnostic for an unusable root', async () => {
     const root = await makeRoot();
