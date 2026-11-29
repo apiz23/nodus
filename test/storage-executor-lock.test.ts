@@ -135,12 +135,18 @@ describe('vault executor ownership lock', () => {
     expect(await readFile(target, 'utf8')).toBe('preserve me');
   });
 
-  it('rejects permissive files and hard links without retaining ownership', async () => {
+  it.skipIf(process.platform === 'win32')('rejects permissive POSIX modes without retaining ownership', async () => {
     const root = await makeRoot();
     await writeFile(lockPath(root), 'diagnostic', { mode: 0o600 });
     await chmod(lockPath(root), 0o666);
     expect(await acquireExecutorOwnership(root)).toMatchObject({ classification: 'uncertain' });
     await chmod(lockPath(root), 0o600);
+    expect(await inspectExecutorOwnership(root)).toEqual({ classification: 'inactive' });
+  });
+
+  it('rejects hard links without retaining ownership', async () => {
+    const root = await makeRoot();
+    await writeFile(lockPath(root), 'diagnostic', { mode: 0o600 });
     await link(lockPath(root), join(root, 'alias'));
     expect(await acquireExecutorOwnership(root)).toMatchObject({ classification: 'uncertain' });
     await rm(join(root, 'alias'));
@@ -180,20 +186,27 @@ describe('vault executor ownership lock', () => {
   });
 
   it('detects parent-directory replacement during a lease', async () => {
-    if (process.platform === 'win32') return;
     const container = await makeRoot();
     const root = join(container, 'vault');
     await mkdir(root);
     const result = await acquireExecutorOwnership(root);
     if (result.classification !== 'active/owned' || result.ownership !== 'current-process') throw new Error('Expected owner');
-    await rename(root, join(container, 'old-vault'));
-    await mkdir(root);
-    await expect(result.lease.validateIdentity()).rejects.toThrow();
-    await result.lease.release();
+    try {
+      if (process.platform === 'win32') {
+        await expect(rename(root, join(container, 'old-vault'))).rejects.toBeDefined();
+        await result.lease.validateIdentity();
+      } else {
+        await rename(root, join(container, 'old-vault'));
+        await mkdir(root);
+        await expect(result.lease.validateIdentity()).rejects.toThrow();
+      }
+    } finally {
+      await result.lease.release();
+    }
+    if (process.platform === 'win32') await rename(root, join(container, 'old-vault'));
   });
 
-  it('permanently invalidates after real identity failure even when permissions are restored', async () => {
-    if (process.platform === 'win32') return; // POSIX permission experiment.
+  it.skipIf(process.platform === 'win32')('permanently invalidates after real identity failure even when permissions are restored', async () => {
     const root = await makeRoot();
     const result = await acquireExecutorOwnership(root);
     if (result.classification !== 'active/owned' || result.ownership !== 'current-process') throw new Error('Expected owner');
@@ -213,8 +226,7 @@ describe('vault executor ownership lock', () => {
     expect(await inspectExecutorOwnership(root)).toEqual({ classification: 'inactive' });
   });
 
-  it('does not reactivate after restoring the original pathname', async () => {
-    if (process.platform === 'win32') return; // Windows denies this replacement.
+  it.skipIf(process.platform === 'win32')('does not reactivate after restoring the original pathname', async () => {
     const root = await makeRoot();
     const result = await acquireExecutorOwnership(root);
     if (result.classification !== 'active/owned' || result.ownership !== 'current-process') throw new Error('Expected owner');
