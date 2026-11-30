@@ -137,6 +137,25 @@ async function withProcessLock<T>(root: string, operation: () => Promise<T>): Pr
   return result as T;
 }
 
+interface LockFileIdentity {
+  dev: bigint;
+  ino: bigint;
+}
+
+/**
+ * Compare the path entry with the open handle without treating a missing
+ * device id as a replacement. Node on Windows can report `dev = 0` for
+ * `lstat()` while the open handle reports a volume identifier (observed on
+ * Node 22); the inode and exact bytes remain the ownership evidence.
+ */
+export function isSameLockOwnerFile(
+  named: LockFileIdentity & { isFile(): boolean },
+  held: LockFileIdentity,
+): boolean {
+  if (!named.isFile() || named.ino !== held.ino) return false;
+  return named.dev === 0n || held.dev === 0n || named.dev === held.dev;
+}
+
 async function releaseProcessLock(path: string, handle: FileHandle, ownerBytes: Buffer): Promise<void> {
   let failure: unknown;
   let failed = false;
@@ -148,7 +167,7 @@ async function releaseProcessLock(path: string, handle: FileHandle, ownerBytes: 
     const held = await handle.stat({ bigint: true });
     const named = await lstat(path, { bigint: true });
     if (
-      !named.isFile() || named.dev !== held.dev || named.ino !== held.ino ||
+      !isSameLockOwnerFile(named, held) ||
       held.size !== BigInt(ownerBytes.length) || bytesRead !== ownerBytes.length ||
       !contents.equals(ownerBytes)
     ) {

@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import { createNote } from '../src/domain/note.js';
 import { FileSystemVault } from '../src/storage/fs/vault.js';
-import { VAULT_PROCESS_LOCK_FILE, withVaultRootLock } from '../src/storage/fs/root-lock.js';
+import { VAULT_PROCESS_LOCK_FILE, isSameLockOwnerFile, withVaultRootLock } from '../src/storage/fs/root-lock.js';
 import { withTempDir } from './tmp.js';
 
 const CHILD_MODE = process.env.NODUS_ROOT_LOCK_CHILD === '1';
@@ -271,5 +271,26 @@ describe.skipIf(CHILD_MODE)('cross-process vault root lock', () => {
       expect(await pathExists(lockPath)).toBe(false);
       await expect(withVaultRootLock(directory, async () => 'next operation')).resolves.toBe('next operation');
     });
+  });
+});
+
+describe('lock owner identity', () => {
+  const entry = (dev: bigint, ino: bigint, isFile = true) => ({ dev, ino, isFile: () => isFile });
+
+  it('accepts a zero device id from either side when the inode matches', () => {
+    expect(isSameLockOwnerFile(entry(0n, 7n), entry(42n, 7n))).toBe(true);
+    expect(isSameLockOwnerFile(entry(42n, 7n), entry(0n, 7n))).toBe(true);
+  });
+
+  it('rejects a different inode', () => {
+    expect(isSameLockOwnerFile(entry(42n, 7n), entry(42n, 8n))).toBe(false);
+  });
+
+  it('rejects a different non-zero device id', () => {
+    expect(isSameLockOwnerFile(entry(42n, 7n), entry(43n, 7n))).toBe(false);
+  });
+
+  it('rejects a path that is no longer a regular file', () => {
+    expect(isSameLockOwnerFile(entry(42n, 7n, false), entry(42n, 7n))).toBe(false);
   });
 });
