@@ -19,9 +19,21 @@ const inlineActions = [
   { label: 'Paragraph', icon: Pilcrow, command: toggleHeading(0) },
 ];
 
-export function MarkdownToolbar({ onCommand, onFocus }: { onCommand: (command: StateCommand) => boolean; onFocus: () => void }) {
+export function MarkdownToolbar({
+  onCommand,
+  onFocus,
+  embedOpen: controlledEmbedOpen,
+  onEmbedOpenChange,
+}: {
+  onCommand: (command: StateCommand) => boolean;
+  onFocus: () => void;
+  embedOpen?: boolean;
+  onEmbedOpenChange?: (open: boolean) => void;
+}) {
   const [open, setOpen] = useState(false);
-  const [embedOpen, setEmbedOpen] = useState(false);
+  const [internalEmbedOpen, setInternalEmbedOpen] = useState(false);
+  const embedOpen = controlledEmbedOpen ?? internalEmbedOpen;
+  const setEmbedOpen = onEmbedOpenChange ?? setInternalEmbedOpen;
   const [language, setLanguage] = useState('');
   const [destination, setDestination] = useState('');
   const [feedback, setFeedback] = useState('');

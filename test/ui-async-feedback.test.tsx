@@ -17,19 +17,23 @@ describe('shared inline feedback', () => {
     expect(html).not.toContain('<button');
   });
   it('disables a caller-approved retry while it is pending', () => {
-    const html = renderToStaticMarkup(createElement(FeedbackMessage, { onRetry: () => {}, pending: true }, 'Could not load graph'));
+    const html = renderToStaticMarkup(<FeedbackMessage onRetry={() => {}} pending>Could not load graph</FeedbackMessage>);
     expect(html).toMatch(/<button[^>]*disabled/);
     expect(html).toContain('Retrying…');
   });
   it('announces successful persistence separately from errors', () => {
-    const html = renderToStaticMarkup(createElement(FeedbackMessage, { tone: 'success' }, 'Template library saved.'));
+    const html = renderToStaticMarkup(<FeedbackMessage tone="success">Template library saved.</FeedbackMessage>);
     expect(html).toContain('role="status"');
     expect(html).not.toContain('role="alert"');
   });
   it('keeps contextual guidance and an optional real action in empty states', () => {
-    const html = renderToStaticMarkup(createElement(EmptyState, { title: 'No templates yet', action: createElement('button', null, 'Create note template') }, 'Start with a note template.'));
+    const html = renderToStaticMarkup(
+      <EmptyState title="No templates yet" action={<button type="button">Create note template</button>}>
+        Start with a note template.
+      </EmptyState>,
+    );
     expect(html).toContain('<h2');
     expect(html).toContain('Start with a note template.');
-    expect(html).toContain('<button>Create note template</button>');
+    expect(html).toContain('Create note template</button>');
   });
 });

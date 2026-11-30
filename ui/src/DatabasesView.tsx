@@ -4,9 +4,9 @@ import { RelationControl, RelationValue } from './RelationControl';
 import { RelationSchemaFields } from './RelationSchemaFields';
 import { isDerivedProperty } from '../../src/database/schema';
 import type { RelationReference } from '../../src/database/relations';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { AlertCircle, ArrowDownAZ, ArrowUpAZ, Check, ChevronDown, ChevronRight, Code2, Columns3, Database, ListFilter, Pencil, Plus, RefreshCw, RotateCcw, X } from 'lucide-react';
+import { AlertCircle, ArrowDownAZ, ArrowUpAZ, Check, ChevronDown, ChevronRight, Code2, Columns3, Database, ListFilter, PanelRightOpen, Pencil, Plus, RefreshCw, RotateCcw, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -91,6 +91,10 @@ import { ColumnResizeHandle } from './database/ColumnResizeHandle';
 import { FormulaEditor } from './database/FormulaEditor';
 import { analyzeFormulaDraft, inferFormulaTypes } from './database/formula-editor-model';
 import { DatabaseAutomations } from './DatabaseAutomations';
+
+const NotePeekSheet = lazy(() =>
+  import('./NotePeekSheet').then((module) => ({ default: module.NotePeekSheet })),
+);
 import { projectCalendarEvents } from '../../src/calendar/events';
 import type { UiTasksResponse } from '../../src/ui-server/dto';
 
@@ -556,6 +560,7 @@ export function DatabasesView({
   const [actionIssues, setActionIssues] = useState<string[]>([]);
   const [stale, setStale] = useState(false);
   const [reloadVersion, setReloadVersion] = useState(0);
+  const [peekNoteId, setPeekNoteId] = useState<string | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [addQuery, setAddQuery] = useState('');
   const [focusedFilterId, setFocusedFilterId] = useState<string | null>(null);
@@ -989,6 +994,7 @@ export function DatabasesView({
       relation: type === 'relation' ? { databaseId: databases[0]?.id ?? schemaDraft!.id, cardinality: 'many' } : undefined,
       rollup: type === 'rollup' ? { relationPropertyId: schemaDraft!.properties.find((item) => item.type === 'relation')?.id ?? '', operation: 'count' } : undefined,
       formula: type === 'formula' ? current.formula ?? { expression: '' } : undefined,
+      autoId: type === 'text' ? current.autoId : undefined,
       ...(hasOptions ? { options: current.options ?? [] } : { options: undefined }),
     });
   }
@@ -1884,9 +1890,9 @@ export function DatabasesView({
                 ) : rowsError !== null ? (
                   <div className="my-4"><ErrorNotice message={rowsError} onRetry={() => setReloadVersion((value) => value + 1)} /></div>
                 ) : currentRowData === null ? null : viewConfiguration.type === 'kanban' && layoutProperty?.type === 'select' ? (
-                  <KanbanView rows={displayRows} property={layoutProperty} visibleProperties={visibleProperties} disabled={saving || stale || editing !== null} onOpen={openLayoutNote} onEdit={(row, property) => beginEditing(row.noteId, property, row.values[property.id])} formatValue={formatPropertyValue} renderValue={(row, property) => property.type === 'relation' ? renderRelatedValue(row, property) : property.type === 'formula' ? <FormulaValueDisplay row={row} property={property} /> : formatRowPropertyValue(row, property)} />
+                  <KanbanView rows={displayRows} property={layoutProperty} visibleProperties={visibleProperties} disabled={saving || stale || editing !== null} onOpen={openLayoutNote} onPeek={setPeekNoteId} onEdit={(row, property) => beginEditing(row.noteId, property, row.values[property.id])} formatValue={formatPropertyValue} renderValue={(row, property) => property.type === 'relation' ? renderRelatedValue(row, property) : property.type === 'formula' ? <FormulaValueDisplay row={row} property={property} /> : formatRowPropertyValue(row, property)} />
                 ) : viewConfiguration.type === 'list' ? (
-                  <ListView key={`${savedPresentation?.id ?? 'draft'}:${groupProperty?.id ?? 'ungrouped'}`} rows={displayRows} groupProperty={groupProperty} visibleProperties={visibleProperties} disabled={saving || stale || editing !== null} onOpen={openLayoutNote} onEdit={(row, property) => beginEditing(row.noteId, property, row.values[property.id])} formatValue={formatPropertyValue} renderValue={(row, property) => property.type === 'relation' ? renderRelatedValue(row, property) : property.type === 'formula' ? <FormulaValueDisplay row={row} property={property} /> : formatRowPropertyValue(row, property)} />
+                  <ListView key={`${savedPresentation?.id ?? 'draft'}:${groupProperty?.id ?? 'ungrouped'}`} rows={displayRows} groupProperty={groupProperty} visibleProperties={visibleProperties} disabled={saving || stale || editing !== null} onOpen={openLayoutNote} onPeek={setPeekNoteId} onEdit={(row, property) => beginEditing(row.noteId, property, row.values[property.id])} formatValue={formatPropertyValue} renderValue={(row, property) => property.type === 'relation' ? renderRelatedValue(row, property) : property.type === 'formula' ? <FormulaValueDisplay row={row} property={property} /> : formatRowPropertyValue(row, property)} />
                 ) : viewConfiguration.type === 'calendar' && layoutProperty?.type === 'date' ? (
                   <CalendarView key={savedPresentation?.id} rows={displayRows} property={layoutProperty} endProperty={calendarEndProperty} events={calendarEvents} eventsLoading={tasksLoading || rowsLoading} eventsError={tasksError ?? rowsError} onRetryEvents={() => { setTasksReloadVersion((value) => value + 1); setReloadVersion((value) => value + 1); }} onOpenEvent={(event) => openLayoutNote(event.navigation.noteId)} onEditCalendarEvent={async (event, start, end) => {
                     if (event.source.kind !== 'database-record' || currentRowData === null) throw new Error('Database event is no longer available. Refresh the Calendar.');
@@ -1906,7 +1912,7 @@ export function DatabasesView({
                     setTasksReloadVersion((value) => value + 1);
                   }} visibleProperties={visibleProperties} disabled={saving || stale || editing !== null || rowsLoading} onOpen={openLayoutNote} onEdit={(row, property) => beginEditing(row.noteId, property, row.values[property.id])} formatValue={formatPropertyValue} renderValue={(row, property) => property.type === 'relation' ? renderRelatedValue(row, property) : property.type === 'formula' ? <FormulaValueDisplay row={row} property={property} /> : formatRowPropertyValue(row, property)} onCreate={openDatedCreation} />
                 ) : viewConfiguration.type === 'gallery' ? (
-                  <GalleryView rows={displayRows} visibleProperties={visibleProperties} disabled={saving || stale || editing !== null} onOpen={openLayoutNote} onEdit={(row, property) => beginEditing(row.noteId, property, row.values[property.id])} formatValue={formatPropertyValue} renderValue={(row, property) => property.type === 'relation' ? renderRelatedValue(row, property) : property.type === 'formula' ? <FormulaValueDisplay row={row} property={property} /> : formatRowPropertyValue(row, property)} />
+                  <GalleryView rows={displayRows} visibleProperties={visibleProperties} disabled={saving || stale || editing !== null} onOpen={openLayoutNote} onPeek={setPeekNoteId} onEdit={(row, property) => beginEditing(row.noteId, property, row.values[property.id])} formatValue={formatPropertyValue} renderValue={(row, property) => property.type === 'relation' ? renderRelatedValue(row, property) : property.type === 'formula' ? <FormulaValueDisplay row={row} property={property} /> : formatRowPropertyValue(row, property)} />
                 ) : displayRows.length > 0 || visibleProperties.length > 0 ? (
                   <>
                     <p className="mx-1 mt-4 text-[11px] text-muted-foreground xl:hidden">Scroll sideways to see every property column.</p>
@@ -1948,7 +1954,10 @@ export function DatabasesView({
                             const row = item.row;
                             return <TableRow key={item.key} data-index={virtualItem.index} aria-rowindex={item.position + 2} ref={tableVirtualizer.measureElement}>
                               <TableHead scope="row" className="h-auto p-2 align-top font-normal whitespace-normal">
-                                <Button type="button" variant="link" size="sm" className="h-auto max-w-full justify-start truncate p-0 font-medium" title={row.title} onClick={() => openLayoutNote(row.noteId)}>{row.title}</Button>
+                                <div className="flex items-start justify-between gap-1">
+                                  <Button type="button" variant="link" size="sm" className="h-auto min-w-0 max-w-full justify-start truncate p-0 font-medium" title={row.title} onClick={() => openLayoutNote(row.noteId)}>{row.title}</Button>
+                                  <Button type="button" size="icon-xs" variant="ghost" className="shrink-0" aria-label={`Side peek ${row.title}`} title="Side peek" onClick={() => setPeekNoteId(row.noteId)}><PanelRightOpen /></Button>
+                                </div>
                                 <span className="block truncate font-mono text-[10px] text-muted-foreground">{row.path}</span>
                                 {row.issues.length > 0 ? <Badge variant="destructive" className="mt-1">Needs attention</Badge> : null}
                               </TableHead>
@@ -2125,6 +2134,23 @@ export function DatabasesView({
                               </Button>
                             </div>
                           ) : null}
+                          {property.type === 'text' && (schemaCreating || newPropertyIds.has(property.id) || property.autoId !== undefined) ? (
+                            <label className="flex max-w-xs flex-col gap-1 text-xs text-muted-foreground">
+                              Auto ID prefix (optional)
+                              <Input
+                                aria-label={`Property ${index + 1} auto ID prefix`}
+                                placeholder="e.g. BUG- or OZ-"
+                                value={property.autoId?.prefix ?? ''}
+                                disabled={schemaSaving}
+                                onChange={(event) => {
+                                  const prefix = event.currentTarget.value;
+                                  updateSchemaProperty(index, {
+                                    autoId: prefix.trim() === '' ? undefined : { prefix, padLength: property.autoId?.padLength ?? 3 },
+                                  });
+                                }}
+                              />
+                            </label>
+                          ) : null}
                         </fieldset>
                       ))}
                     </section>
@@ -2171,6 +2197,34 @@ export function DatabasesView({
           ) : schemaNotice && schemaNoticeDatabaseId === selected?.id ? <p className="mx-auto mt-3 max-w-3xl text-xs text-muted-foreground" role="status">{schemaNotice}</p> : null}
         </div>
       </ScrollArea>
+      {peekNoteId !== null ? (
+        <Suspense fallback={null}>
+          <NotePeekSheet
+            noteId={peekNoteId}
+            database={selected}
+            row={currentRowData?.rows.find((item) => item.noteId === peekNoteId) ?? null}
+            notes={notes}
+            vaultIdentity={vaultKey ?? ''}
+            onClose={() => setPeekNoteId(null)}
+            onOpenFullPage={(id) => onOpenNote(id)}
+            onRowChanged={() => setReloadVersion((value) => value + 1)}
+            formatPropertyValue={formatPropertyValue}
+            renderPropertyControl={({ property, value, label, relationReferences, onChange }) => (
+              <PropertyControl
+                property={property}
+                value={value}
+                label={label}
+                onChange={onChange}
+                relationOptions={currentRowData?.relationCandidates?.[property.relation?.databaseId ?? '']}
+                relationReferences={relationReferences}
+                targetDatabaseName={databases.find((database) => database.id === property.relation?.databaseId)?.name}
+                targetAvailable={databases.some((database) => database.id === property.relation?.databaseId)}
+                databaseId={selected?.id}
+              />
+            )}
+          />
+        </Suspense>
+      ) : null}
     </section>
   );
 }

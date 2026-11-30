@@ -2,7 +2,7 @@ import { RelationControl, RelationValue } from '../ui/src/RelationControl';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import type { Property } from '../src/database/schema.js';
+import type { DatabaseDefinition, Property } from '../src/database/schema.js';
 import { ColumnOrderControls, DatabaseSelectorItem, formatPropertyValue, PropertyControl } from '../ui/src/DatabasesView.js';
 import { RelationSchemaFields } from '../ui/src/RelationSchemaFields.js';
 import { DatabaseAutomations } from '../ui/src/DatabaseAutomations.js';
@@ -119,7 +119,7 @@ describe('database property controls and display', () => {
     const markup = renderToStaticMarkup(createElement(ColumnOrderControls, {
       properties,
       order: [OPTION_B, OPTION_A],
-      hiddenPropertyIds: new Set(),
+      hiddenPropertyIds: new Set<string>(),
       disabled: true,
       onToggle: () => undefined,
       onMove: () => undefined,

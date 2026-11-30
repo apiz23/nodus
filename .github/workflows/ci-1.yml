@@ -1,0 +1,56 @@
+name: CI-1
+
+on:
+  pull_request:
+    branches: [main, feat/lean-core]
+  push:
+    branches: [main, feat/lean-core]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: TypeScript, tests, and production build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.9.0
+          run_install: false
+          cache: true
+          cache_dependency_path: pnpm-lock.yaml
+
+      - name: Show tool versions
+        run: |
+          node --version
+          pnpm --version
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check root TypeScript
+        run: pnpm exec tsc --noEmit
+
+      - name: Check UI TypeScript
+        run: pnpm exec tsc -p tsconfig.ui.json --noEmit
+
+      - name: Run unit and integration tests
+        run: pnpm test
+
+      - name: Build production UI
+        run: pnpm build

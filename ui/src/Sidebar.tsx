@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import {
   Activity,
+  CalendarCheck,
   Sparkles,
   ChevronDown,
   CircleHelp,
@@ -8,8 +9,8 @@ import {
   Compass,
   FileText,
   FolderClosed,
+  FolderKanban,
   FolderOpen,
-  GitMerge,
   ListTodo,
   Moon,
   Network,
@@ -41,6 +42,8 @@ import type { FolderNavigationCommand } from './breadcrumbNavigation';
 import { PageTree } from './PageTree';
 import { detectPlatform, shortcutById, shortcutLabel } from './shortcuts';
 import type { View } from './types';
+import { extractProjectNames } from './projects';
+export { extractProjectNames };
 import type { SidebarSectionId } from './workspacePreferences';
 import { api } from './api';
 import type { UiAttachment } from '../../src/ui-server/dto';
@@ -136,13 +139,17 @@ interface SidebarProps {
   searchRevision?: number;
   metadataIssueCount?: number;
   catalogIssue?: string;
+  projects?: readonly string[];
+  selectedProject?: string | null;
+  onOpenProject?: (projectName: string) => void;
 }
 
 const paletteShortcut = shortcutLabel(shortcutById('command-palette').binding, detectPlatform());
 
-const navItems = [  { id: 'notes' as const, label: 'All notes', icon: FileText },
+const navItems = [
+  { id: 'today' as const, label: 'Today', icon: CalendarCheck },
+  { id: 'notes' as const, label: 'All notes', icon: FileText },
   { id: 'tasks' as const, label: 'Tasks', icon: ListTodo },
-  { id: 'conflicts' as const, label: 'Conflicts', icon: GitMerge },
   { id: 'discovery' as const, label: 'Discovery', icon: Compass },
   { id: 'graph' as const, label: 'Local graph', icon: Network },
   { id: 'insights' as const, label: 'Knowledge health', icon: Activity },
@@ -204,7 +211,11 @@ export function Sidebar({
   searchRevision = 0,
   metadataIssueCount = 0,
   catalogIssue,
+  projects,
+  selectedProject = null,
+  onOpenProject,
 }: SidebarProps) {
+  const discoveredProjects = projects ?? extractProjectNames(notes);
   const compact = collapsed && !open;
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -429,15 +440,16 @@ export function Sidebar({
         </Button>
 
         <nav className={cn('flex w-full flex-col gap-0.5', compact && 'md:items-center')} aria-label="Primary">
-          {[navItems[0]!, navItems.find((item) => item.id === 'conflicts')!, ...sidebarSectionOrder
-            .filter((id) => !hiddenSidebarSections.includes(id))
-            .map((id) => navItems.find((item) => item.id === id))
-            .filter((item): item is typeof navItems[number] => item !== undefined)].map((item) => {
-            const Icon = item.icon;
-            const selected = view === item.id;
-            return (
+          {(() => {
+            const renderNavButton = (
+              key: string,
+              label: string,
+              Icon: typeof FileText,
+              selected: boolean,
+              onClick: () => void,
+            ) => (
               <Button
-                key={item.id}
+                key={key}
                 type="button"
                 variant="ghost"
                 size="sm"
@@ -447,22 +459,59 @@ export function Sidebar({
                   selected && 'bg-success/12 font-medium text-foreground hover:bg-success/15',
                 )}
                 aria-current={selected ? 'page' : undefined}
-                aria-label={compact ? item.label : undefined}
-                title={compact ? item.label : undefined}
+                aria-label={compact ? label : undefined}
+                title={compact || key.startsWith('project:') ? label : undefined}
                 disabled={navigationLocked}
                 onClick={() => {
-                  onView(item.id);
+                  onClick();
                   onClose();
                 }}
               >
                 <Icon
                   data-icon={compact ? undefined : 'inline-start'}
-                  className={cn('size-4', selected ? 'text-success' : 'text-muted-foreground')}
+                  className={cn('size-4 shrink-0', selected ? 'text-success' : 'text-muted-foreground')}
                 />
-                {compact ? null : item.label}
+                {compact ? null : <span className="truncate">{label}</span>}
               </Button>
             );
-          })}
+
+            const todayItem = navItems[0]!;
+            const otherItems = [
+              navItems[1]!,
+              ...sidebarSectionOrder
+                .filter((id) => !hiddenSidebarSections.includes(id))
+                .map((id) => navItems.find((item) => item.id === id))
+                .filter((item): item is typeof navItems[number] => item !== undefined),
+            ];
+            return (
+              <>
+                {renderNavButton(todayItem.id, todayItem.label, todayItem.icon, view === todayItem.id, () => onView(todayItem.id))}
+
+                {discoveredProjects.length > 0 ? (
+                  <div className={cn('my-1 flex w-full flex-col gap-0.5', compact && 'md:items-center')} role="group" aria-label="Projects">
+                    {compact ? null : (
+                      <div className="px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        Projects
+                      </div>
+                    )}
+                    {discoveredProjects.map((projectName) =>
+                      renderNavButton(
+                        `project:${projectName}`,
+                        projectName,
+                        FolderKanban,
+                        view === 'projects' && selectedProject === projectName,
+                        () => onOpenProject?.(projectName),
+                      ),
+                    )}
+                  </div>
+                ) : null}
+
+                {otherItems.map((item) =>
+                  renderNavButton(item.id, item.label, item.icon, view === item.id, () => onView(item.id)),
+                )}
+              </>
+            );
+          })()}
         </nav>
 
         {compact ? null : (

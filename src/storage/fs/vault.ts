@@ -1,3 +1,5 @@
+import { LocalFsProvider } from './local-provider.js';
+import type { VaultStorageProvider } from '../provider.js';
 import { CopyOperationJournal, type CopyOperationPlan } from './copy-operation-journal.js';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
@@ -194,14 +196,6 @@ export function sha256Hex(bytes: Buffer | string): string {
   return createHash('sha256').update(bytes).digest('hex');
 }
 
-/** Capability valid only for the duration of withSyncWrite. */
-export type SyncWriteSession = Pick<FileSystemVault,
-  'createNote' | 'replaceNote' | 'relocateNote' | 'deleteNote' |
-  'createDatabase' | 'replaceDatabase' | 'deleteDatabase'> & {
-    publishReviewedDocument(kind: 'note' | 'database', target: ReviewedDocument,
-      beforePublish: (evidence: PublicationIdentity) => Promise<void>, stagingPath?: string): Promise<void>;
-  };
-
 export interface ReviewedDocument {
   id: string;
   path: string;
@@ -230,6 +224,7 @@ interface ReviewedPublication {
  */
 export class FileSystemVault implements VaultStorage, NoteStore, DatabaseStore {
   readonly root: string;
+  readonly provider: VaultStorageProvider;
   // Derived note-only snapshots never participate in authoritative reads or writes.
   private noteSnapshot = new Map<string, { hash: string; note: Note }>();
   private databaseRowsCache?: { manifest: string; snapshot: DatabaseRowsVaultSnapshot };
@@ -239,8 +234,9 @@ export class FileSystemVault implements VaultStorage, NoteStore, DatabaseStore {
   // Preview capabilities are private to this vault instance and never persisted.
   #copyPreviews = new Map<string, CopyPreviewBinding>();
 
-  private constructor(root: string) {
+  private constructor(root: string, provider: VaultStorageProvider) {
     this.root = root;
+    this.provider = provider;
   }
 
   /** Release derived in-memory state when the owning API server shuts down. */
@@ -255,11 +251,11 @@ export class FileSystemVault implements VaultStorage, NoteStore, DatabaseStore {
   }
 
   /** Opens (and creates) a vault directory. */
-  static async open(root: string): Promise<FileSystemVault> {
+  static async open(root: string, provider?: VaultStorageProvider): Promise<FileSystemVault> {
     const absolute = resolve(root);
     await mkdir(absolute, { recursive: true });
     const realRoot = await realpath(absolute);
-    return new FileSystemVault(realRoot);
+    return new FileSystemVault(realRoot, provider ?? new LocalFsProvider(realRoot));
   }
 
   /** Read-only copy preview. Its token is private to this vault instance and expires after five minutes. */
@@ -690,70 +686,6 @@ export class FileSystemVault implements VaultStorage, NoteStore, DatabaseStore {
   async readNoteWithHash(id: string): Promise<{ note: Note; hash: string; text: string }> {
     const located = await this.locateNote(id);
     return { note: located.note, hash: sha256Hex(located.bytes), text: located.text };
-  }
-
-  /** One existing vault lock across guarded writes and the caller's sync state commit. */
-  async withSyncWrite<T>(operation: (writes: SyncWriteSession) => Promise<T>): Promise<T> {
-    return withVaultRootLock(this.root, async () => {
-      let active = true;
-      let tail = Promise.resolve();
-      const invoke = <R>(write: () => Promise<R>): Promise<R> => {
-        if (!active) return Promise.reject(new Error('Sync write session has ended'));
-        const result = tail.then(write);
-        tail = result.then(() => undefined, () => undefined);
-        return result;
-      };
-      const writes: SyncWriteSession = {
-        publishReviewedDocument: (kind, target, beforePublish, stagingPath) =>
-          invoke(() => this.publishReviewedDocumentUnlocked(kind, target, beforePublish, stagingPath)),
-        createNote: (note) => invoke(() => this.createNoteUnlocked(note)),
-        replaceNote: (note, options) => invoke(() => this.replaceNoteUnlocked(note, options)),
-        relocateNote: (id, path, options, note) => invoke(() => this.relocateNoteUnlocked(id, path, options, note)),
-        deleteNote: (id, options) => invoke(() => this.deleteNoteUnlocked(id, options)),
-        createDatabase: (database) => invoke(() => this.createDatabaseUnlocked(database)),
-        replaceDatabase: (database, options) => invoke(() => this.replaceDatabaseUnlocked(database, options)),
-        deleteDatabase: (id, options) => invoke(() => this.deleteDatabaseUnlocked(id, options)),
-      };
-      try {
-        return await operation(writes);
-      } finally {
-        active = false;
-        await tail;
-      }
-    });
-  }
-
-  private async publishReviewedDocumentUnlocked(
-    kind: 'note' | 'database', target: ReviewedDocument,
-    beforePublish: (evidence: PublicationIdentity) => Promise<void>, stagingPath?: string,
-  ): Promise<void> {
-    if (sha256Hex(target.content) !== target.contentHash) {
-      throw new StorageError('INVALID_CONTENT', 'Reviewed publication hash does not match its bytes');
-    }
-    const publication: ReviewedPublication = {
-      text: target.content,
-      beforePublish: async (temporary) => {
-        const info = await lstat(temporary, { bigint: true });
-        if (!info.isFile() || info.isSymbolicLink()) throw new StorageError('INVALID_CONTENT', 'Invalid publication inode');
-        await beforePublish({
-          dev: String(info.dev), ino: String(info.ino),
-          stagingPath: relative(this.root, temporary).split(sep).join('/'),
-        });
-      },
-      temporaryPrefix: MERGED_PUBLICATION_PREFIX,
-      ...(stagingPath === undefined ? {} : { stagingPath }),
-    };
-    if (kind === 'note') {
-      const note = parseNote(target.content, target.path);
-      if (note.id !== target.id) throw new StorageError('INVALID_CONTENT', 'Reviewed note identity mismatch');
-      await this.createNoteUnlocked(note, publication);
-    } else {
-      const database = parseDatabase(target.content);
-      if (database.id !== target.id || target.path !== databasePath(database.id)) {
-        throw new StorageError('INVALID_CONTENT', 'Reviewed database identity mismatch');
-      }
-      await this.createDatabaseUnlocked(database, publication);
-    }
   }
 
   /** Exact destination bytes and inode identity for recovery, using the existing path guards. */
@@ -3761,6 +3693,10 @@ export class FileSystemVault implements VaultStorage, NoteStore, DatabaseStore {
       ? await this.validateInternalPath(path)
       : await this.validateNoteTarget(path);
     await beforeWrite?.();
+    if (typeof text === 'string' && beforeRename === undefined) {
+      await this.provider.writeFile(path, text);
+      return;
+    }
     try {
       await writeFileAtomic(absolute, text, beforeRename === undefined ? {} : { beforeRename });
     } catch (error) {

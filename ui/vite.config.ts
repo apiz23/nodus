@@ -12,14 +12,16 @@ const vaultPath = resolve(projectRoot, configuredVaultValue ?? 'vault');
 const configuredVaultPath = configuredVaultValue === undefined
   ? undefined
   : resolve(projectRoot, configuredVaultValue);
-const localApi = createLocalApiMiddleware({
-  vaultPath,
-  defaultVaultPath: resolve(projectRoot, 'vault'),
-  configuredVaultPath,
-  preferencesPath: process.env.NODUS_PREFERENCES_PATH,
-  interactiveStartup: true,
-  watchSnapshots: true,
-});
+function createLocalApi() {
+  return createLocalApiMiddleware({
+    vaultPath,
+    defaultVaultPath: resolve(projectRoot, 'vault'),
+    configuredVaultPath,
+    preferencesPath: process.env.NODUS_PREFERENCES_PATH,
+    interactiveStartup: true,
+    watchSnapshots: true,
+  });
+}
 const localUiOrigins = [
   'http://127.0.0.1:5173',
   'http://localhost:5173',
@@ -31,10 +33,12 @@ function localApiPlugin(): Plugin {
   return {
     name: 'nodus-local-api',
     configureServer(server) {
+      const localApi = createLocalApi();
       server.middlewares.use(localApi);
       server.httpServer?.once('close', () => { void localApi.dispose(); });
     },
     configurePreviewServer(server) {
+      const localApi = createLocalApi();
       server.middlewares.use(localApi);
       server.httpServer?.once('close', () => { void localApi.dispose(); });
     },

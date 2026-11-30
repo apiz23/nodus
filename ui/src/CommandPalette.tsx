@@ -3,13 +3,14 @@ import {
   Activity,
   ArrowLeftRight,
   Bookmark,
+  CalendarCheck,
   CircleHelp,
   Compass,
   CopyPlus,
   Database,
   FileText,
-  GitMerge,
   FolderClosed,
+  FolderKanban,
   FolderOpen,
   HardDrive,
   History,
@@ -83,10 +84,12 @@ export interface PaletteCommandDeps {
   onOpenNote: (id: string) => void | Promise<void>;
   onView: (view: View) => void;
   onOpenDatabase?: (id: string) => void;
+  onOpenProject?: (projectName: string) => void;
   onOpenFolder?: (path: string) => void;
   onOpenRecent: () => void;
   onOpenShortcuts: () => void;
   databases: ReadonlyArray<{ id: string; name: string }>;
+  projects?: readonly string[];
   folders: readonly string[];
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
@@ -180,6 +183,14 @@ export function buildPaletteCommands(deps: PaletteCommandDeps): PaletteCommand[]
       run: deps.onReloadNote,
     },
     {
+      id: 'view-today',
+      title: 'Today',
+      keywords: 'daily note focus home landing',
+      category: 'Navigation',
+      icon: <CalendarCheck />,
+      run: () => deps.onView('today'),
+    },
+    {
       id: 'view-notes',
       title: 'All notes',
       keywords: 'workspace pages home',
@@ -194,14 +205,6 @@ export function buildPaletteCommands(deps: PaletteCommandDeps): PaletteCommand[]
       category: 'Navigation',
       icon: <ListTodo />,
       run: () => deps.onView('tasks'),
-    },
-    {
-      id: 'view-conflicts',
-      title: 'Conflicts',
-      keywords: 'sync conflict resolution relay incoming local remote merge recovery history',
-      category: 'Navigation',
-      icon: <GitMerge />,
-      run: () => deps.onView('conflicts'),
     },
     {
       id: 'view-discovery',
@@ -359,6 +362,14 @@ export function buildPaletteCommands(deps: PaletteCommandDeps): PaletteCommand[]
       icon: <Database />,
       run: () => deps.onOpenDatabase?.(database.id),
     })),
+    ...(deps.projects ?? []).map((project): PaletteCommand => ({
+      id: `project:${project}`,
+      title: `Open project: ${project}`,
+      keywords: `project hub workspace ${project}`,
+      category: 'Navigation',
+      icon: <FolderKanban />,
+      run: () => deps.onOpenProject?.(project),
+    })),
     ...deps.folders.map((folder): PaletteCommand => ({
       id: `folder:${folder}`,
       title: `Open folder: ${folder}`,
@@ -385,10 +396,12 @@ interface CommandPaletteProps {
   onOpenNote: (id: string) => void | Promise<void>;
   onView: (view: View) => void;
   onOpenDatabase?: (id: string) => void;
+  onOpenProject?: (projectName: string) => void;
   onOpenFolder?: (path: string) => void;
   onOpenRecent: () => void;
   onOpenShortcuts: () => void;
   databases?: ReadonlyArray<{ id: string; name: string }>;
+  projects?: readonly string[];
   folders?: readonly string[];
   recentNotes?: readonly RecentNote[];
   theme: 'light' | 'dark';
@@ -426,10 +439,12 @@ export function CommandPalette({
   onOpenNote,
   onView,
   onOpenDatabase,
+  onOpenProject,
   onOpenFolder,
   onOpenRecent,
   onOpenShortcuts,
   databases = [],
+  projects = [],
   folders = [],
   recentNotes = [],
   theme,
@@ -480,10 +495,12 @@ export function CommandPalette({
     onOpenNote,
     onView,
     onOpenDatabase,
+    onOpenProject,
     onOpenFolder,
     onOpenRecent,
     onOpenShortcuts,
     databases,
+    projects,
     folders,
     theme,
     onToggleTheme,
@@ -517,6 +534,7 @@ export function CommandPalette({
     onOpenFolder,
     onOpenGettingStarted,
     onOpenNote,
+    onOpenProject,
     onOpenRecent,
     onOpenSearchFilters,
     onOpenSearchLibrary,
@@ -531,6 +549,7 @@ export function CommandPalette({
     onToggleTheme,
     onCreateNote,
     onView,
+    projects,
     recentNotes,
     sidebarCollapsed,
     theme,

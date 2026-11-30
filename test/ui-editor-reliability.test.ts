@@ -621,6 +621,7 @@ describe('autosave completion', () => {
 
     hooks.dispose(); hooks.reset();
     await mount();
+    await open(a.id);
     expect(props('test-editor').fullWidth).toBe(true);
   });
 
@@ -1002,7 +1003,7 @@ describe('phase 32B navigation recovery and palette wiring', () => {
     await flush();
     expect(findFocusBar()).toBeDefined();
 
-    for (const view of ['notes', 'tasks', 'databases', 'templates', 'graph', 'discovery', 'insights', 'organization', 'settings', 'conflicts']) {
+    for (const view of ['today', 'projects', 'notes', 'tasks', 'databases', 'templates', 'graph', 'discovery', 'insights', 'organization', 'settings']) {
       props('test-palette').onView(view);
       await flush();
       expect(findFocusBar(), `focus bar missing on view ${view}`).toBeDefined();

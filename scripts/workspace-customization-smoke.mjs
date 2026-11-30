@@ -5,12 +5,15 @@ import { join } from 'node:path';
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 
-const root = await mkdtemp(join(tmpdir(), 'nodus-workspace-'));
-const exportParent = await mkdtemp(join(tmpdir(), 'nodus-portable-export-'));
-const importParent = await mkdtemp(join(tmpdir(), 'nodus-import-source-'));
+const workspaceRoot = await mkdtemp(join(tmpdir(), 'nodus-workspace-'));
+const root = join(workspaceRoot, 'vault');
+await mkdir(root, { recursive: true });
+const exportParent = await mkdtemp(join(workspaceRoot, 'nodus-portable-export-'));
+const importParent = await mkdtemp(join(workspaceRoot, 'nodus-import-source-'));
 const exportTarget = join(exportParent, 'package');
 const legacyImportSource = join(importParent, 'legacy-package');
 process.env.NODUS_VAULT = root;
+process.env.NODUS_PREFERENCES_PATH = join(workspaceRoot, 'preferences.json');
 let server;
 let browser;
 try {
@@ -285,7 +288,7 @@ try {
 } finally {
   if (browser) await browser.close();
   if (server) await server.close();
-  await rm(root, { recursive: true, force: true });
+  await rm(workspaceRoot, { recursive: true, force: true });
   await rm(exportParent, { recursive: true, force: true });
   await rm(importParent, { recursive: true, force: true });
 }

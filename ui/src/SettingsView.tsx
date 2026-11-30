@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -16,10 +16,14 @@ import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
-import { BackupRestoreSection } from './BackupRestoreSection';
+import { ErrorBoundary } from './ErrorBoundary';
 import { SidebarToggle } from './SidebarToggle';
 import { WorkspaceCustomizationSettings } from './WorkspaceCustomizationSettings';
 import type { WorkspacePreferences, WorkspacePresetId, WorkspacePresetUndo } from './workspacePreferences';
+
+const BackupRestoreSection = lazy(() =>
+  import('./BackupRestoreSection').then((module) => ({ default: module.BackupRestoreSection })),
+);
 
 interface SettingsViewProps {
   status: UiVaultStatus | null;
@@ -331,7 +335,11 @@ export function SettingsView({
               </div>
 
               <div className="lg:col-span-2" id="settings-backup" tabIndex={-1} aria-label="Backup and restore" data-focus-section="backup">
-                <BackupRestoreSection onRestored={onRestored} onActivityChange={onVaultWorkChange} />
+                <ErrorBoundary variant="panel">
+                  <Suspense fallback={<div className="rounded-lg border p-4 text-xs text-muted-foreground" role="status">Loading backup and restore tools…</div>}>
+                    <BackupRestoreSection onRestored={onRestored} onActivityChange={onVaultWorkChange} />
+                  </Suspense>
+                </ErrorBoundary>
               </div>
             </div>
           )}

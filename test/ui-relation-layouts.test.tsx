@@ -23,6 +23,7 @@ const date: Property = { id: DATE, name: 'Due', type: 'date' };
 
 const row: UiDatabaseRow = {
   noteId: '66666666-6666-4666-8666-666666666666',
+  databaseId: '88888888-8888-4888-8888-888888888880',
   path: 'projects/project.md',
   title: 'Project Alpha',
   updatedAt: '2026-11-01T00:00:00Z',

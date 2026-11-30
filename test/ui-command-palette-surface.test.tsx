@@ -66,7 +66,7 @@ const baseProps = {
   onOpenAutomations: () => {},
 };
 
-function renderPalette(props: Partial<typeof baseProps> = {}): string {
+function renderPalette(props: Partial<Parameters<typeof CommandPalette>[0]> = {}): string {
   searchState.captured.length = 0;
   return renderToStaticMarkup(createElement(CommandPalette, { ...baseProps, ...props }));
 }
@@ -86,7 +86,6 @@ describe('command palette surface', () => {
     expect(labels).toContain('Backup and restore');
     expect(labels).toContain('Import or export workspace');
     expect(labels).toContain('Database automations');
-    expect(labels).toContain('Conflicts');
     expect(labels).toContain('Enter focus mode');
     expect(labels).toContain('Hide sidebar');
     expect(labels).toContain('Getting started guide');
@@ -209,25 +208,6 @@ describe('buildPaletteCommands', () => {
     for (const id of ['new-note', 'save-note', 'recent-notes', 'view-notes', 'view-settings', 'toggle-theme', 'keyboard-shortcuts', 'database:db-1', 'folder:notes/projects']) {
       expect(ids).toContain(id);
     }
-  });
-
-  it('finds and executes the Conflicts navigation command', async () => {
-    const onView = vi.fn();
-    const commands = buildPaletteCommands({ ...deps, onView });
-    const conflict = commands.find((command) => command.id === 'view-conflicts')!;
-    expect(conflict.keywords).toContain('resolution');
-    expect(conflict.keywords).toContain('merge');
-    expect(searchCommands(commands, 'merge resolution').map((command) => command.id)).toContain('view-conflicts');
-    await conflict.run();
-    expect(onView).toHaveBeenCalledWith('conflicts');
-    expect(commands.filter((command) => command.id === conflict.id)).toHaveLength(1);
-  });
-
-  it('routes the Conflicts command to the conflict view', async () => {
-    const onView = vi.fn();
-    const commands = buildPaletteCommands({ ...deps, onView });
-    await commands.find((command) => command.id === 'view-conflicts')!.run();
-    expect(onView).toHaveBeenCalledWith('conflicts');
   });
 
   it('routes note and vault actions through the provided handlers', async () => {
