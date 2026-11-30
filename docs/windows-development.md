@@ -21,9 +21,11 @@ MSVC x64/x86 tools and a Windows SDK. Match compiler architecture to Node.
 
 The UI host requires Node's built-in `node:sqlite`, so Node 22 fails at startup
 with `ERR_UNKNOWN_BUILTIN_MODULE`. Node 26.13.0 x64 was measured working for
-typecheck, production build, dev server and the Vitest suite. Check `node -v`
-before every run; version managers such as fnm can leave a stale 22.x shim first
-on `PATH` (`fnm exec --using=v26.13.0 -- <command>`).
+typecheck, production build, dev server and the Vitest suite. `pnpm dev`,
+`pnpm preview`, `pnpm test` and `pnpm test:executor-lock` run
+`scripts/check-node.mjs` first and exit with a version message before starting.
+Check `node -v` before every run; version managers such as fnm can leave a stale
+22.x shim first on `PATH` (`fnm exec --using=v26.13.0 -- <command>`).
 
 Follow the official [node-gyp Windows prerequisites](https://github.com/nodejs/node-gyp#on-windows).
 The [LockFileEx contract](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-lockfileex)
