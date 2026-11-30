@@ -43,7 +43,7 @@ Typed paths continue to use `NODUS_VAULT_ROOTS`: when unset, its root is the par
 - Hidden files and directories (any segment starting with `.`) are not scanned. This excludes `.git`, `.obsidian`, and similar tooling directories. A note placed in a hidden directory is invisible to Nodus.
 - Symbolic links and junctions are never followed. `checkHealth` reports them as `UNSAFE_PATH`.
 - Leftover `.nodus-tmp-*` files are reported by `checkHealth` as `INCOMPLETE_WRITE`. They are never read as notes.
-- Scans are on demand and read every note. There is no index or cache in Phase 2.
+- Scans are on demand and read every note. There is no persistent note index; derived snapshot caches are in-memory and rebuildable.
 
 ### Hosted database snapshot cache
 
@@ -377,11 +377,11 @@ Behavior and limits:
 ```json
 {
   "format": "nodus-backup",
-  "version": 4,
+  "version": 7,
   "createdAt": "2026-10-27T08:00:00.000Z",
   "app": { "name": "nodus", "version": "0.1.0" },
-  "formats": { "note": 1, "database": 1, "databaseView": 3, "backup": 4, "propertyCatalog": 1 },
-  "counts": { "notes": 12, "databases": 3, "databaseViews": 4, "attachments": 1, "propertyCatalog": 1 },
+  "formats": { "note": 1, "database": 1, "databaseView": 4, "databaseViewOrder": 1, "backup": 7, "propertyCatalog": 1, "automations": 1, "templates": 1 },
+  "counts": { "notes": 12, "databases": 3, "databaseViews": 4, "databaseViewOrders": 0, "attachments": 1, "propertyCatalog": 1, "automationFiles": 0, "templateFiles": 0 },
   "propertyCatalog": { "path": "properties/catalog.json", "format": "nodus-property-catalog", "version": 1, "properties": 7, "sha256": "...", "bytes": 982 },
   "files": [
     {
@@ -399,14 +399,14 @@ Behavior and limits:
 - Files are copied byte for byte with the same atomic write used for notes. A missing manifest means an interrupted or incomplete backup.
 - Managed media uses the reserved root `attachments/` directory, UUID-prefixed sanitized names, and preserved supported extensions. A pre-existing ordinary folder there remains user data and blocks managed uploads until renamed.
 - The target must be **empty** and outside the vault. A non-empty target fails with `CONFLICT` and is left untouched; a nonexistent target is created.
-- `format` is always `nodus-backup`; current manifests use version `4` to add the optional property catalog. Version-1 through version-3 manifests remain readable with their original rules; v1 contains notes/definitions, v2 adds saved views, and v3 adds binary attachments.
+- `format` is always `nodus-backup`; current manifests use version `7`. Versions 1–7 remain readable with their original rules: v1 contains notes/definitions, v2 adds saved views, v3 adds binary attachments, v4 adds the property catalog, v5 adds saved-view ordering, v6 adds automation definitions/history, and v7 adds the template catalog.
 
 ### Manifest metadata and digest
 
-- Each v2 `files` entry carries `kind` (`note` | `database` | `database-view`), the document `id`, the vault-relative `path`, the lowercase hex SHA-256 of the UTF-8 content, and `bytes` (UTF-8 byte length). V3 also supports `attachment` entries, whose `bytes` and SHA-256 cover original binary bytes. V4 adds one optional top-level `propertyCatalog` record; the catalog file itself is not duplicated in `files`.
-- V2 includes `formats` (note/database/database-view/backup versions), `counts` (notes/databases/databaseViews), and a canonical digest. V3 adds an attachment count; V4 adds `formats.propertyCatalog`, `counts.propertyCatalog`, and the catalog integrity record. `formats.backup` identifies the manifest version. V1 metadata remains optional under its original rules.
+- Each v2 `files` entry carries `kind` (`note` | `database` | `database-view`), the document `id`, the vault-relative `path`, the lowercase hex SHA-256 of the UTF-8 content, and `bytes` (UTF-8 byte length). V3 also supports `attachment` entries, whose `bytes` and SHA-256 cover original binary bytes. V4 adds one optional top-level `propertyCatalog` record; the catalog file itself is not duplicated in `files`. V5 adds saved-view ordering entries, v6 adds `automation-definitions`/`automation-history` entries, and v7 adds a `template-catalog` entry.
+- V2 includes `formats` (note/database/database-view/backup versions), `counts` (notes/databases/databaseViews), and a canonical digest. V3 adds an attachment count; V4 adds `formats.propertyCatalog`, `counts.propertyCatalog`, and the catalog integrity record; v5 adds view-order format/count; v6 adds automation formats/counts; v7 adds the template format/count. `formats.backup` identifies the manifest version. V1 metadata remains optional under its original rules.
 - `digest` is the SHA-256 of the manifest serialized canonically: fixed key order (`format`, `version`, `createdAt`, then `app`/`formats`/`counts`/`propertyCatalog` when present, then `files` with fixed entry keys), `JSON.stringify` without whitespace, encoded UTF-8. The `digest` field itself is excluded from its own input.
-- **Backward compatibility:** valid v1 manifests without `app`, `formats`, `counts`, `bytes`, or `digest` still validate. V1 cannot represent saved views. Older Nodus builds reject newer backup versions rather than silently dropping saved views, attachments, or the catalog. V2 rejects unknown fields and requires byte lengths and digest. V3 stores managed media under `attachments/` and rejects unmanifested managed files there; an ordinary user folder with that name (including different capitalization) remains notes, not managed media, on every backup version. V4 requires catalog counts and rejects an unmanifested `properties/catalog.json`; legacy backups without one restore with an empty/default catalog and do not clear a destination catalog.
+- **Backward compatibility:** valid v1 manifests without `app`, `formats`, `counts`, `bytes`, or `digest` still validate. V1 cannot represent saved views. Older Nodus builds reject newer backup versions rather than silently dropping saved views, attachments, the catalog, ordering, automations, or templates. V2 rejects unknown fields and requires byte lengths and digest. V3 stores managed media under `attachments/` and rejects unmanifested managed files there; an ordinary user folder with that name (including different capitalization) remains notes, not managed media, on every backup version. V4 requires catalog counts and rejects an unmanifested `properties/catalog.json`; legacy backups without one restore with an empty/default catalog and do not clear a destination catalog. V5–v7 require the corresponding order/automation/template counts and formats shown above.
 - The hashes and digest are **integrity checks only**: they detect accidental or unauthorized byte changes. They do **not** authenticate the backup or prove who created it — anyone able to edit the backup can recompute them.
 
 ### Creating and validating backups
@@ -453,7 +453,7 @@ What it does **not** protect against:
 - Malicious tampering that recomputes the hashes. Hashes detect corruption, not forgery; they authenticate nothing.
 - Concurrent writers while the backup is created.
 - Non-Nodus files in the vault (they are not backed up).
-- Attachments, settings, or UI state (not implemented in Phase 1 or 2).
+- Browser-local workspace preferences, theme, sidebar/editor layout, and UI state (they are not vault resources).
 
 Store backups on a different device or service for real disaster recovery. Phase 2 performs no upload.
 
@@ -465,13 +465,13 @@ Store backups on a different device or service for real disaster recovery. Phase
 
 ## Future cross-device access
 
-Phase 2 storage is local only, and the experimental relay/sync implementation (`src/relay/`, `src/sync/`) is not wired into the application, any script, or the UI. Nothing here makes Nodus reachable from another device. A later, separately approved phase would need:
+Phase 2 storage is local only. The experimental relay/sync implementation (`src/relay/`, `src/sync/`) is not wired into any npm script or background workflow; the only product surface is the local Conflicts view's explicit pairing and user-initiated pulls. Nothing here makes Nodus reachable from another device without that explicit pairing. A later, separately approved phase would need:
 
 1. **Transport:** HTTPS with modern TLS, or a private overlay network.
 2. **Authentication:** per-device credentials or passkeys, session expiry, and revocation.
 3. **Authorization:** scoped access to one personal vault, not multi-tenant accounts.
 4. **Sync:** change detection, revisions or operation logs, resumable transfer, and idempotent retries.
-5. **Conflict handling:** an approved revision model, then policy for concurrent edits. Phase 1 has none.
+5. **Conflict handling:** an approved revision model and policy for concurrent edits. The experimental client has conflict records and explicit keep-local/keep-remote/merged-copy decisions; a production model for general sync is not approved.
 6. **Recovery:** server-side snapshots, restore, and integrity checks, using the backup contract here.
 7. **Encryption:** at rest and in transit, with keys stored outside note files and backups.
 
@@ -485,5 +485,5 @@ Do not build a cloud adapter or claim anywhere-access until those exist.
 - Symbolic links are unsupported.
 - Paths that collide by case are rejected even on case-sensitive filesystems, to keep vaults portable.
 - Optional `expectedHash` narrows, but does not eliminate, the check-then-write race: there is no OS-level compare-and-swap or locking enforced against non-cooperating writers, no trash, and no distributed transactions. The lock file coordinates cooperating Nodus processes only.
-- Database definitions contain property schemas only. Saved Table/Kanban/Calendar configuration lives in independently versioned view files, and rows are derived from Markdown. Relations remain deferred.
+- Database definitions contain property schemas, including relation, rollup, and formula definitions. Saved Table/Kanban/Calendar configuration lives in independently versioned view files, and rows are derived from Markdown.
 - The `databases/` and `database-views/` directories are reserved namespaces owned by Nodus.
