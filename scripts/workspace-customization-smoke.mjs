@@ -98,15 +98,33 @@ try {
   const mobileMode = page.getByRole('combobox', { name: 'Markdown rendering mode', exact: true });
   await mobileMode.click();
   await page.getByRole('option', { name: 'Split', exact: true }).click();
-  const mobileSeparator = page.getByRole('separator', { name: 'Resize editor and preview', exact: true });
-  await mobileSeparator.waitFor();
-  const splitPanels = await page.evaluate(() => {
+  const splitPanels = await page.waitForFunction(() => {
     const editorPanel = document.querySelector('#note-editor-panel')?.getBoundingClientRect();
     const previewPanel = document.querySelector('#note-preview-panel')?.getBoundingClientRect();
-    return editorPanel && previewPanel ? { editor: editorPanel.toJSON(), preview: previewPanel.toJSON() } : null;
+    const previewArticle = document.querySelector('#note-preview-panel article[aria-label="Markdown preview"]');
+    if (!editorPanel || !previewPanel || !previewArticle) return null;
+    if (editorPanel.height === 0 || previewPanel.height === 0) return null;
+    if (previewPanel.y < editorPanel.bottom - 1) return null;
+    return { editor: editorPanel.toJSON(), preview: previewPanel.toJSON() };
+  }).then((handle) => handle.jsonValue());
+  assert(splitPanels.preview.y >= splitPanels.editor.bottom - 1, 'Mobile split layout stacks preview below editor');
+  assert(splitPanels.preview.width <= splitPanels.editor.width + 1, 'Mobile split panels share the narrow viewport width');
+  assert.equal(
+    await page.getByRole('separator', { name: 'Resize editor and preview', exact: true }).count(),
+    0,
+    'Mobile stacked layout does not expose the desktop resize separator',
+  );
+  assert(await page.locator('[aria-label="Markdown body"]').isVisible(), 'Editor remains accessible in mobile split');
+  const mobilePreview = await page.evaluate(() => {
+    const panel = document.querySelector('#note-preview-panel');
+    const article = panel?.querySelector('article[aria-label="Markdown preview"]');
+    const rect = article?.getBoundingClientRect();
+    return { found: Boolean(article), height: rect?.height ?? 0, width: rect?.width ?? 0, display: article ? getComputedStyle(article).display : null };
   });
-  assert(splitPanels && splitPanels.preview.y >= splitPanels.editor.bottom - 1, 'Mobile split layout stacks preview below editor');
-  assert((await mobileSeparator.getAttribute('aria-orientation')) === 'horizontal', 'Mobile split separator follows the stacked panel orientation');
+  assert(
+    mobilePreview.found && mobilePreview.height > 0 && mobilePreview.display !== 'none',
+    `Preview remains rendered in mobile split: ${JSON.stringify(mobilePreview)}`,
+  );
 
   await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
   await page.getByRole('button', { name: 'Settings', exact: true }).click();

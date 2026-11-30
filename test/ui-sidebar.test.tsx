@@ -250,11 +250,23 @@ describe('Sidebar note tree visibility across main sections', () => {
     expect(markup).toContain('aria-label="Collapse sidebar"');
   });
 
-  it('keeps settings and storage health in the compact footer', () => {
-    const markup = renderSidebar('settings', { collapsed: true });
+  it('keeps Settings as the accessible name and describes storage health', () => {
+    const markup = renderSidebar('settings');
     expect(markup).toContain('aria-label="Settings"');
-    expect(markup).toContain('Storage health: 0 issues');
+    const describedBy = markup.match(/aria-describedby="([^"]+)"/)?.[1];
+    expect(describedBy).toBeTruthy();
+    expect(markup).toContain(`id="${describedBy}"`);
+    expect(markup).toContain('Storage health: 0 issues.');
+    expect(markup).not.toContain('aria-label="Settings.');
+    expect(markup).not.toContain('>New page</button>');
     expect(markup).not.toContain('Not connected');
+    expect(markup).toContain('ml-auto');
+    expect(markup).toContain('bg-success');
+
+    const compactMarkup = renderSidebar('settings', { collapsed: true });
+    expect(compactMarkup).toContain('aria-label="Settings"');
+    expect(compactMarkup).toMatch(/aria-describedby="[^"]+"/);
+    expect(compactMarkup).toContain('rounded-full bg-success');
   });
 });
 
