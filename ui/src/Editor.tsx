@@ -627,16 +627,17 @@ export function Editor({
               groupRef={previewGroupRef}
               orientation={layout === 'split' ? (widePreview ? 'horizontal' : 'vertical') : 'horizontal'}
               defaultLayout={{ 'note-editor-panel': editorSize, 'note-preview-panel': previewSize }}
-              disabled={layout !== 'split'}
-              className={cn('min-h-[42vh] w-full overflow-hidden', layout === 'split' ? 'h-[min(68vh,52rem)] min-h-[24rem] max-h-[72vh]' : 'h-[min(68vh,52rem)] max-h-[72vh]')}
+              disabled={layout !== 'split' || !widePreview}
+              style={{ height: 'auto', overflow: 'visible' }}
+              className={cn('min-h-[42vh] touch-pan-y!', layout === 'split' && !widePreview && '[&>[data-panel]]:basis-auto!')}
               onLayoutChanged={(next, meta) => {
                 if (!meta.isUserInteraction || layout !== 'split') return;
                 const total = (next['note-editor-panel'] ?? 0) + (next['note-preview-panel'] ?? 0);
                 if (total > 0) onSplitRatioChange(Math.min(0.65, Math.max(0.35, (next['note-editor-panel'] ?? 50) / total)));
               }}
             >
-              <ResizablePanel id="note-editor-panel" collapsible collapsedSize={0} minSize={layout === 'split' ? 35 : 0} defaultSize={editorSize} className="min-h-0 min-w-0 overflow-hidden">
-                <div className={cn('w-full', layout === 'split' ? 'h-full min-h-0 overflow-auto' : 'min-h-full overflow-visible')}>
+              <ResizablePanel id="note-editor-panel" collapsible collapsedSize={0} minSize={layout === 'split' ? 35 : 0} defaultSize={editorSize} style={{ overflow: 'visible', maxHeight: 'none' }} className={cn('min-w-0 touch-pan-y!', layout === 'preview' && 'hidden')}>
+                <div className="w-full">
                   <Suspense fallback={<div className="flex min-h-[42vh] items-center justify-center text-xs text-muted-foreground" role="status">Loading Markdown editor…</div>}>
                     <CodeMirrorEditor
                       key={note.id}
@@ -650,16 +651,16 @@ export function Editor({
                       notes={notes}
                       onOpenNote={onOpenNote}
                       notePath={note.path}
-                      className={cn('w-full [&_.cm-editor]:outline-none', layout === 'split' ? 'h-full [&_.cm-editor]:h-full [&_.cm-scroller]:overflow-auto' : '[&_.cm-editor]:h-auto [&_.cm-scroller]:overflow-visible')}
+                      className="w-full [&_.cm-editor]:h-auto [&_.cm-editor]:outline-none [&_.cm-scroller]:overflow-visible"
                       aria-label="Markdown body"
                     />
                   </Suspense>
                 </div>
               </ResizablePanel>
-              {layout === 'split' ? <ResizableHandle withHandle aria-label="Resize editor and preview" className="data-[orientation=vertical]:h-1 data-[orientation=vertical]:w-full" /> : null}
-              <ResizablePanel id="note-preview-panel" collapsible collapsedSize={0} minSize={layout === 'split' ? 35 : 0} defaultSize={previewSize} className="min-h-0 min-w-0 overflow-hidden">
+              {layout === 'split' && widePreview ? <ResizableHandle withHandle aria-label="Resize editor and preview" /> : null}
+              <ResizablePanel id="note-preview-panel" collapsible collapsedSize={0} minSize={layout === 'split' ? 35 : 0} defaultSize={previewSize} style={{ overflow: 'visible', maxHeight: 'none' }} className="min-w-0 touch-pan-y!">
                 <div
-                  className={cn('h-full min-h-0 w-full overflow-auto', layout === 'split' && !widePreview ? 'border-t' : 'border-l')}
+                  className={cn('w-full', layout === 'split' && !widePreview && 'border-t')}
                   data-testid={layout === 'preview' || layout === 'split' ? 'editor-markdown-preview' : undefined}
                   data-vault-identity={layout === 'preview' || layout === 'split' ? vaultIdentity : undefined}
                 >
