@@ -175,6 +175,18 @@ export const api = {
     return request<{ note: UiNote }>('/api/daily/today', { method: 'POST', body: '{}' });
   },
 
+  appendDailyNote(input: { text: string; todayDate?: string; timeLabel?: string }): Promise<{ note: UiNote }> {
+    return request<{ note: UiNote }>('/api/daily/append', { method: 'POST', body: jsonBody(input) });
+  },
+
+  weeklyDigest(options?: { date?: string; project?: string }): Promise<import('../../src/storage/weekly-digest.js').WeeklyDigestResult> {
+    const params = new URLSearchParams();
+    if (options?.date) params.set('date', options.date);
+    if (options?.project) params.set('project', options.project);
+    const qs = params.toString();
+    return request(`/api/daily/digest${qs ? `?${qs}` : ''}`);
+  },
+
   seedStarter(): Promise<{ seeded: boolean; dailyNoteId: string }> {
     return request<{ seeded: boolean; dailyNoteId: string }>('/api/starter', { method: 'POST', body: '{}' });
   },

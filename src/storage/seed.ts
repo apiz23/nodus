@@ -782,6 +782,84 @@ export async function ensureDailyNote(
   }
 }
 
+function formatCaptureTime(date = new Date()): string {
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  return `${hours}:${minutes}`;
+}
+
+export function appendDailyBodyEntry(body: string, entryText: string, timeLabel?: string): string {
+  const cleaned = entryText.replace(/\r\n?/g, '\n').trim();
+  if (cleaned === '') {
+    throw new Error('Quick capture text must be non-empty.');
+  }
+  const [firstLine, ...restLines] = cleaned.split('\n');
+  const prefix = timeLabel ? `- ${timeLabel} — ` : '- ';
+  const formattedLines = [
+    `${prefix}${firstLine}`,
+    ...restLines.map((line) => (line.trim() === '' ? '' : `  ${line}`)),
+  ];
+  const bulletBlock = formattedLines.join('\n');
+
+  const lines = body.replace(/\r\n?/g, '\n').split('\n');
+  while (lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+  // Replace a trailing empty template bullet ("- ") rather than leaving a blank item above the new entry.
+  if (lines.length > 0 && lines[lines.length - 1]?.trim() === '-') {
+    lines.pop();
+  }
+  if (lines.length > 0 && lines[lines.length - 1] !== '') {
+    const last = lines[lines.length - 1] ?? '';
+    if (!last.startsWith('- ') && !last.startsWith('* ')) {
+      lines.push('');
+    }
+  }
+  lines.push(bulletBlock, '');
+  return lines.join('\n');
+}
+
+export async function appendToDailyNoteWithVault(
+  vault: FileSystemVault,
+  entryText: string,
+  options?: { todayDate?: string; timeLabel?: string; now?: string },
+): Promise<{ noteId: string; path: string; hash: string }> {
+  const todayDate = options?.todayDate ?? formatTodayDate();
+  assertValidDate(todayDate);
+  const ensured = await ensureDailyNoteWithVault(vault, todayDate);
+  const current = await vault.readNoteWithHash(ensured.noteId);
+  const nextBody = appendDailyBodyEntry(
+    current.note.body,
+    entryText,
+    options?.timeLabel ?? formatCaptureTime(),
+  );
+  const nextNote: Note = {
+    ...current.note,
+    body: nextBody,
+    updatedAt: options?.now ?? currentTimestamp(),
+  };
+  await vault.replaceNote(nextNote, { expectedHash: current.hash, expectedPath: current.note.path });
+  const updated = await vault.readNoteWithHash(ensured.noteId);
+  return {
+    noteId: updated.note.id,
+    path: updated.note.path,
+    hash: updated.hash,
+  };
+}
+
+export async function appendToDailyNote(
+  vaultRoot: string,
+  entryText: string,
+  options?: { todayDate?: string; timeLabel?: string; now?: string },
+): Promise<{ noteId: string; path: string; hash: string }> {
+  const vault = await FileSystemVault.open(vaultRoot);
+  try {
+    return await appendToDailyNoteWithVault(vault, entryText, options);
+  } finally {
+    vault.dispose();
+  }
+}
+
 export async function seedStarterWorkspace(
   vaultRoot: string,
   options?: { force?: boolean; todayDate?: string },

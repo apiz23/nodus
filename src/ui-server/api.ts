@@ -24,6 +24,8 @@ import type { VaultStorageProvider } from '../storage/provider.js';
 import { isStorageError } from '../storage/errors.js';
 import { isInsideRoot } from '../storage/fs/safe-path.js';
 import {
+  appendToDailyNoteWithVault,
+  compileWeeklyDigestWithVault,
   createBackup,
   ensureDailyNote,
   exportVault as exportPortableVault,
@@ -109,6 +111,8 @@ export interface LocalApiOptions {
   defaultVaultPath?: string;
   /** Restore persisted selection and show onboarding when no vault is configured. */
   interactiveStartup?: boolean;
+  /** Seed starter workspace content into empty interactive vaults (default: same as interactiveStartup). */
+  autoSeedStarter?: boolean;
   /** Injectable per-user preference file path. */
   preferencesPath?: string;
   /** Enable lifecycle-owned watcher/reconciliation snapshots for hosted UI servers. */
@@ -276,7 +280,8 @@ export function createLocalApiMiddleware(
     backlinkIndex.markDirty();
   };
   const maybeAutoSeedInteractive = async (vault: FileSystemVault): Promise<void> => {
-    if (options.interactiveStartup !== true) return;
+    const shouldAutoSeed = options.autoSeedStarter ?? (options.interactiveStartup === true);
+    if (!shouldAutoSeed) return;
     if (autoSeededRoots.has(vault.root)) return;
     let pending = autoSeedInFlight.get(vault.root);
     if (!pending) {
@@ -568,6 +573,49 @@ export function createLocalApiMiddleware(
       if (daily.created) invalidateVaultCaches(vault);
       const { note, hash } = await vault.readNoteWithHash(daily.noteId);
       return sendJson(res, 200, { note: toUiNote(note, hash) });
+    }
+
+    if (method === 'POST' && path === '/api/daily/append') {
+      const body = await readJson(req);
+      requireAllowedKeys(body, ['text', 'todayDate', 'timeLabel'], 'request');
+      if (typeof body.text !== 'string' || body.text.trim() === '' || body.text.length > 5000) {
+        throw new ApiError(400, 'INVALID_INPUT', 'text must be a non-empty string up to 5000 characters.');
+      }
+      if (body.todayDate !== undefined && (typeof body.todayDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.todayDate))) {
+        throw new ApiError(400, 'INVALID_INPUT', 'todayDate must be a YYYY-MM-DD string.');
+      }
+      if (body.timeLabel !== undefined && (typeof body.timeLabel !== 'string' || body.timeLabel.length > 32)) {
+        throw new ApiError(400, 'INVALID_INPUT', 'timeLabel must be a string up to 32 characters.');
+      }
+      const vault = await getVault();
+      await maybeAutoSeedInteractive(vault);
+      const appended = await appendToDailyNoteWithVault(vault, body.text, {
+        ...(body.todayDate === undefined ? {} : { todayDate: body.todayDate }),
+        ...(body.timeLabel === undefined ? {} : { timeLabel: body.timeLabel }),
+        now: clock(),
+      });
+      invalidateVaultCaches(vault);
+      const { note, hash } = await vault.readNoteWithHash(appended.noteId);
+      return sendJson(res, 200, { note: toUiNote(note, hash) });
+    }
+
+    if (method === 'GET' && path === '/api/daily/digest') {
+      const dateParam = url.searchParams.get('date') ?? undefined;
+      const projectParam = url.searchParams.get('project') ?? undefined;
+      if (dateParam !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+        throw new ApiError(400, 'INVALID_INPUT', 'date must be a YYYY-MM-DD string.');
+      }
+      const vault = await getVault();
+      await maybeAutoSeedInteractive(vault);
+      try {
+        const digest = await compileWeeklyDigestWithVault(vault, {
+          ...(dateParam === undefined ? {} : { referenceDate: dateParam }),
+          ...(projectParam === undefined ? {} : { project: projectParam }),
+        });
+        return sendJson(res, 200, digest);
+      } catch (error) {
+        throw new ApiError(400, 'INVALID_INPUT', error instanceof Error ? error.message : 'Invalid digest request.');
+      }
     }
 
     if (method === 'GET' && path === '/api/preferences/getting-started') {

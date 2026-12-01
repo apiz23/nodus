@@ -36,6 +36,7 @@ import { GettingStartedGuide } from './GettingStartedGuide';
 import { DeleteDialog, RenameDialog } from './NoteDialogs';
 import { SettingsView } from './SettingsView';
 import { Sidebar } from './Sidebar';
+import { createQuickTask } from './quickCapture';
 import { extractProjectNames } from './projects';
 
 const DocumentPreview = lazy(() => import('./editor/DocumentPreview').then((module) => ({ default: module.DocumentPreview })));
@@ -2364,6 +2365,28 @@ export default function App() {
         onOpenAutomations={() => {
           setView('databases');
           setAutomationsRequest((value) => value + 1);
+        }}
+        selectedProject={view === 'projects' ? activeProject : null}
+        onQuickAppendDaily={async (text) => {
+          const { note } = await api.appendDailyNote({ text });
+          await Promise.all([refreshNotes(true), refreshDatabases(), refreshStatus()]);
+          setSearchRevision((value) => value + 1);
+          setBacklinksRevision((value) => value + 1);
+          if (activeNote?.id === note.id && !dirty) {
+            setActiveNote(note);
+            baseNoteRef.current = note;
+            setDraftTitle(note.title);
+            setDraftBody(note.body);
+          }
+          window.dispatchEvent(new Event('nodus:quick-capture'));
+        }}
+        onQuickCreateTask={async (input) => {
+          const { note } = await createQuickTask(databases, input);
+          setNotes((current) => [...current.filter((item) => item.id !== note.id), note]);
+          await Promise.all([refreshNotes(true), refreshDatabases(), refreshStatus()]);
+          setSearchRevision((value) => value + 1);
+          setBacklinksRevision((value) => value + 1);
+          window.dispatchEvent(new Event('nodus:quick-capture'));
         }}
       />
 

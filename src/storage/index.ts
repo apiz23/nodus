@@ -53,7 +53,19 @@ export { applyImport, planImport, previewImport } from './portable/import.js';
 export { createBackup, previewRestore, restoreBackup, validateBackup } from './backup/backup.js';
 export {
   STARTER_DATABASE_IDS,
+  appendDailyBodyEntry,
+  appendToDailyNote,
+  appendToDailyNoteWithVault,
   ensureDailyNote,
   formatTodayDate,
   seedStarterWorkspace,
 } from './seed.js';
+export {
+  compileWeeklyDigest,
+  compileWeeklyDigestWithVault,
+  extractDailyDigestLines,
+  getWorkWeekRange,
+  type WeeklyDigestDailyEntry,
+  type WeeklyDigestResult,
+  type WeeklyDigestTaskEntry,
+} from './weekly-digest.js';

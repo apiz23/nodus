@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { UiDatabase, UiDatabaseRow, UiNote, UiNoteSummary } from '../../src/ui-server/dto';
+import type { WeeklyDigestResult } from '../../src/storage/weekly-digest';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -22,13 +23,15 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { api, ApiError } from './api';
 import { ErrorBoundary } from './ErrorBoundary';
+import { createQuickTask, findTasksDatabase } from './quickCapture';
 import { SidebarToggle } from './SidebarToggle';
 import { localToday } from './task-view';
 import type { SaveState } from './types';
+import { WeeklyDigestDialog } from './WeeklyDigestDialog';
 
 const CodeMirrorEditor = lazy(() => import('./editor/CodeMirrorEditor').then((module) => ({ default: module.CodeMirrorEditor })));
 
-const TASKS_DATABASE_ID = '71111111-1111-4111-8111-111111111111';
+export { findTasksDatabase };
 
 export interface TodayViewProps {
   vaultKey?: string;
@@ -66,12 +69,6 @@ function formatDisplayDate(isoDate: string): string {
     month: 'long',
     day: 'numeric',
   }).format(date);
-}
-
-export function findTasksDatabase(databases: readonly UiDatabase[]): UiDatabase | null {
-  return databases.find(
-    (database) => database.id === TASKS_DATABASE_ID || database.name.trim().toLowerCase() === 'tasks & bugs',
-  ) ?? null;
 }
 
 function resolveSelectLabel(property: UiDatabase['properties'][number] | undefined, raw: unknown): string | null {
@@ -161,6 +158,20 @@ export function TodayView({
 
   const [seedingStarter, setSeedingStarter] = useState(false);
   const [starterError, setStarterError] = useState<string | null>(null);
+
+  const [digestOpen, setDigestOpen] = useState(false);
+  const [digestData, setDigestData] = useState<WeeklyDigestResult | null>(null);
+  const [digestLoading, setDigestLoading] = useState(false);
+  const [digestError, setDigestError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onQuickCapture = () => {
+      if (!dirtyRef.current) setDailyRevision((value) => value + 1);
+      setFocusRevision((value) => value + 1);
+    };
+    window.addEventListener('nodus:quick-capture', onQuickCapture);
+    return () => window.removeEventListener('nodus:quick-capture', onQuickCapture);
+  }, []);
 
   useEffect(() => {
     // Wait when App is still bootstrapping status (explicit empty string).
@@ -322,42 +333,7 @@ export function TodayView({
     setCreatingTask(true);
     setTaskActionError(null);
     try {
-      const { note } = await api.createNote({ title });
-      let currentHash = note.contentHash;
-
-      if (tasksDb !== null && typeof api.setNoteProperty === 'function') {
-        const statusProp = tasksDb.properties.find((prop) => prop.type === 'select' && prop.name.trim().toLowerCase() === 'status');
-        const doingOption = statusProp?.options?.find((option) => option.name.trim().toLowerCase() === 'doing');
-        const dueProp = tasksDb.properties.find((prop) => prop.type === 'date' && prop.name.trim().toLowerCase() === 'due date')
-          ?? tasksDb.properties.find((prop) => prop.type === 'date' && prop.name.trim().toLowerCase() === 'date');
-
-        let attached = false;
-        if (statusProp !== undefined && doingOption !== undefined) {
-          const updated = await api.setNoteProperty(note.id, {
-            databaseId: tasksDb.id,
-            propertyId: statusProp.id,
-            value: doingOption.id,
-            baseHash: currentHash,
-            confirmCreate: true,
-          });
-          currentHash = updated.contentHash;
-          attached = true;
-        }
-        if (dueProp !== undefined) {
-          await api.setNoteProperty(note.id, {
-            databaseId: tasksDb.id,
-            propertyId: dueProp.id,
-            value: today,
-            baseHash: currentHash,
-            confirmCreate: true,
-          });
-          attached = true;
-        }
-        if (!attached && typeof api.addDatabaseNote === 'function') {
-          await api.addDatabaseNote(tasksDb.id, note.id, currentHash);
-        }
-      }
-
+      const { note } = await createQuickTask(databases, { title, dueDate: today });
       setNewTaskTitle('');
       setNewTaskOpen(false);
       onNoteCreated?.(note);
@@ -367,6 +343,24 @@ export function TodayView({
       setTaskActionError(messageOf(error));
     } finally {
       setCreatingTask(false);
+    }
+  }
+
+  async function loadWeeklyDigest() {
+    setDigestOpen(true);
+    if (typeof api.weeklyDigest !== 'function') {
+      setDigestError('Weekly digest API is unavailable.');
+      return;
+    }
+    setDigestLoading(true);
+    setDigestError(null);
+    try {
+      const result = await api.weeklyDigest({ date: today });
+      setDigestData(result);
+    } catch (error) {
+      setDigestError(messageOf(error));
+    } finally {
+      setDigestLoading(false);
     }
   }
 
@@ -409,6 +403,10 @@ export function TodayView({
           <Button type="button" variant="outline" size="sm" onClick={onCreateNote}>
             <FilePlus2 data-icon="inline-start" />
             New Note
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => void loadWeeklyDigest()}>
+            <Sparkles data-icon="inline-start" />
+            Weekly Digest
           </Button>
           {tasksDb !== null ? (
             <Button
@@ -718,6 +716,17 @@ export function TodayView({
           </ScrollArea>
         </aside>
       </div>
+
+      <WeeklyDigestDialog
+        open={digestOpen}
+        onOpenChange={setDigestOpen}
+        digest={digestData}
+        loading={digestLoading}
+        error={digestError}
+        onRetry={() => void loadWeeklyDigest()}
+        onOpenNote={onOpenNote}
+        onVaultUpdated={onVaultUpdated}
+      />
     </section>
   );
 }

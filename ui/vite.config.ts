@@ -19,6 +19,7 @@ function createLocalApi() {
     configuredVaultPath,
     preferencesPath: process.env.NODUS_PREFERENCES_PATH,
     interactiveStartup: true,
+    autoSeedStarter: process.env.NODUS_NO_AUTO_SEED !== '1',
     watchSnapshots: true,
   });
 }

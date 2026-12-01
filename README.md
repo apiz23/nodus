@@ -35,10 +35,17 @@ Requires Node.js `>=24.0.0` and `pnpm`.
    ```
 3. Open [http://127.0.0.1:5173/app](http://127.0.0.1:5173/app) — Nodus opens directly into the **Today** view.
 
+Or launch Nodus directly on any local folder / repository:
+
+```sh
+npx . ./path-to-folder
+```
+
 ## Workspace & Commands Reference
 
 | Command | Purpose |
 |---|---|
+| `npx . ./path-to-folder` | Open any local directory as a Nodus project brain (`--port`, `--create`, `--no-open`, `--no-seed`) |
 | `pnpm dev` | Start the Vite dev server and local workspace API (`ui/vite.config.ts`) |
 | `pnpm typecheck` | Run TypeScript checks across root and UI configs (`tsconfig.json`, `tsconfig.ui.json`) |
 | `pnpm test` | Run the automated Vitest suite |

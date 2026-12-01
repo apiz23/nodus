@@ -5,6 +5,9 @@
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
+  "bin": {
+    "nodus": "./bin/nodus.mjs"
+  },
   "engines": {
     "node": ">=24.0.0"
   },

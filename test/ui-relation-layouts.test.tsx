@@ -1,6 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Property } from '../src/database/schema.js';
 import type { UiDatabaseRow } from '../src/ui-server/dto.js';
 import { CalendarView, GalleryView, KanbanView, ListView } from '../ui/src/DatabaseLayouts.js';
@@ -37,6 +37,10 @@ const renderRelation = (target: UiDatabaseRow) => createElement(RelationValue, {
 const formatValue = (property: Property, value: unknown) => String(value ?? '—');
 
 describe('relation values in every database layout', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('renders the same resolved and missing relation states in Table-style cells', () => {
     const markup = renderToStaticMarkup(renderRelation(row));
     expect(markup).toContain('Open related record Task Beta, tasks/beta.md');
@@ -46,6 +50,8 @@ describe('relation values in every database layout', () => {
   });
 
   it('renders relations in List, Kanban, Calendar, and Gallery layouts with property visibility', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-02T12:00:00Z'));
     const common = { rows: [row], visibleProperties: [relation, rollup, formula], disabled: false, onOpen: () => undefined, onEdit: () => undefined, formatValue, renderValue: (target: UiDatabaseRow, property: Property) => property.type === 'relation' ? renderRelation(target) : formatValue(property, target.values[property.id]) };
     const list = renderToStaticMarkup(createElement(ListView, common));
     const kanban = renderToStaticMarkup(createElement(KanbanView, { ...common, property: status }));
