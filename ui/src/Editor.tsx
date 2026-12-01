@@ -8,8 +8,8 @@ import {
   ListTree,
   Loader2,
   Maximize2,
-  Minimize2,
   MoreHorizontal,
+  Network,
   Pencil,
   RefreshCw,
   Save,
@@ -19,8 +19,10 @@ import {
 import type { UiNote, UiNoteSummary } from '../../src/ui-server/dto';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -33,7 +35,6 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import { formatDateTime, wordCount } from './format';
 import type { SaveState } from './types';
@@ -61,6 +62,7 @@ interface EditorProps {
   body: string;
   dirty: boolean;
   saveState: SaveState;
+  autosavePaused?: boolean;
   error: string | null;
   focusMode: boolean;
   fullWidth: boolean;
@@ -110,6 +112,7 @@ export function Editor({
   body,
   dirty,
   saveState,
+  autosavePaused = false,
   error,
   focusMode,
   fullWidth,
@@ -149,6 +152,8 @@ export function Editor({
   taskNavigation,
 }: EditorProps) {
   const [outlineOpen, setOutlineOpen] = useState(false);
+  const [connectionsOpen, setConnectionsOpen] = useState(false);
+  const [pageInfoOpen, setPageInfoOpen] = useState(false);
   const [headings, setHeadings] = useState<readonly DocumentHeading[]>([]);
   const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
   const [outlineNavigationRequest, setOutlineNavigationRequest] = useState<{ id: string; sequence: number } | null>(null);
@@ -308,87 +313,22 @@ export function Editor({
               </>
             ) : null}
             {dirty && saveState !== 'saving' && saveState !== 'error' ? (
-              <span className="text-muted-foreground">Unsaved</span>
+              <span
+                className="text-muted-foreground"
+                title={autosavePaused ? 'Autosave paused in Supabase Online mode to prevent rate limits. Press Ctrl/Cmd+S or click Save.' : undefined}
+              >
+                {autosavePaused ? 'Unsaved · Manual save' : 'Unsaved'}
+              </span>
+            ) : null}
+            {!dirty && saveState === 'idle' && autosavePaused ? (
+              <span
+                className="text-muted-foreground"
+                title="Autosave is paused in Supabase Online mode to prevent rate limits. Press Ctrl/Cmd+S or click Save after editing."
+              >
+                Manual save
+              </span>
             ) : null}
           </span>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={fullWidth ? 'Use comfortable editor width' : 'Use full editor width'}
-                aria-pressed={fullWidth}
-                onClick={onToggleWidth}
-              >
-                <StretchHorizontal />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">
-              {fullWidth ? 'Use comfortable width' : 'Use full writing width'}
-            </TooltipContent>
-          </Tooltip>
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="hidden sm:inline-flex"
-                aria-label="Page information"
-                title="Page information"
-              >
-                <Info />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" aria-label="Page information" className="w-72 text-xs">
-              <h2 className="text-xs font-semibold">Page information</h2>
-              <dl className="mt-2 space-y-2">
-                <div>
-                  <dt className="text-[11px] text-muted-foreground">Note ID</dt>
-                  <dd className="mt-0.5 font-mono text-[10px] break-all">{note.id}</dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] text-muted-foreground">Content hash</dt>
-                  <dd className="mt-0.5 font-mono text-[10px] break-all">SHA-256 {note.contentHash}</dd>
-                </div>
-                {note.metadataKeys.length > 0 ? (
-                  <div>
-                    <dt className="text-[11px] text-muted-foreground">Preserved metadata</dt>
-                    <dd className="mt-0.5 break-words">{note.metadataKeys.join(', ')}</dd>
-                  </div>
-                ) : null}
-              </dl>
-            </PopoverContent>
-          </Popover>
-          <div
-            role="group"
-            aria-label="Markdown rendering mode"
-            className="hidden items-center gap-1 sm:flex"
-          >
-            {(['live', 'source', 'preview', 'split'] as const).map((mode) => (
-              <Button
-                key={mode}
-                type="button"
-                size="xs"
-                variant="ghost"
-                aria-pressed={mode === 'preview' ? layout === 'preview' : mode === 'split' ? layout === 'split' : layout !== 'preview' && editorMode === mode}
-                className={cn(
-                  'h-7 rounded-[5px] border px-2 text-[11px] font-medium',
-                  (mode === 'preview' ? layout === 'preview' : mode === 'split' ? layout === 'split' : layout !== 'preview' && editorMode === mode)
-                    ? 'border-border bg-muted text-foreground'
-                    : 'border-transparent text-muted-foreground hover:text-foreground',
-                )}
-                onClick={() => {
-                  if (mode === 'preview') onLayoutChange('preview');
-                  else if (mode === 'split') onLayoutChange('split');
-                  else { onEditorModeChange(mode); onLayoutChange(mode); }
-                }}
-              >
-                {mode === 'live' ? 'Live' : mode === 'source' ? 'Source' : mode === 'split' ? 'Split' : 'Preview'}
-              </Button>
-            ))}
-          </div>
           <Select
             value={layout === 'split' || layout === 'preview' ? layout : editorMode}
             onValueChange={(value) => {
@@ -397,7 +337,7 @@ export function Editor({
               onLayoutChange(next);
             }}
           >
-            <SelectTrigger className="h-7 w-[6.5rem] text-[11px] sm:hidden" aria-label="Markdown rendering mode">
+            <SelectTrigger className="h-7 w-[6.5rem] text-[11px]" aria-label="Markdown rendering mode">
               <SelectValue />
             </SelectTrigger>
             <SelectContent align="end">
@@ -407,7 +347,6 @@ export function Editor({
               <SelectItem value="split">Split</SelectItem>
             </SelectContent>
           </Select>
-          <ConnectionsSheet panels={panels} key={`${vaultIdentity}:${note.id}`} noteId={note.id} title={title} revision={backlinksRevision} onOpenNote={onOpenNote} />
           <Popover open={outlineOpen} onOpenChange={setOutlineOpen}>
             <PopoverTrigger asChild>
               <Button type="button" variant="ghost" size="sm" className="gap-1.5" aria-label="Document outline">
@@ -437,17 +376,6 @@ export function Editor({
               )}
             </PopoverContent>
           </Popover>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            className="hidden md:inline-flex"
-            onClick={onToggleFocus}
-            aria-label={focusMode ? 'Exit focus mode' : 'Enter focus mode'}
-            title={focusMode ? 'Exit focus mode' : 'Focus mode'}
-          >
-            {focusMode ? <Minimize2 /> : <Maximize2 />}
-          </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -455,12 +383,36 @@ export function Editor({
                 variant="ghost"
                 size="icon-sm"
                 aria-label="Note actions"
-                title="Note actions"
+                title="Page options"
               >
                 <MoreHorizontal />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-44">
+            <DropdownMenuContent align="end" className="w-52">
+              <DropdownMenuCheckboxItem
+                checked={fullWidth}
+                onCheckedChange={() => onToggleWidth()}
+              >
+                <StretchHorizontal />
+                Full width
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuCheckboxItem
+                checked={focusMode}
+                onCheckedChange={() => onToggleFocus()}
+              >
+                <Maximize2 />
+                Focus mode
+              </DropdownMenuCheckboxItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => setConnectionsOpen(true)}>
+                <Network />
+                Connections
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setPageInfoOpen(true)}>
+                <Info />
+                Page information
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={onRename}>
                 <Pencil />
                 Rename path
@@ -568,7 +520,7 @@ export function Editor({
               id="note-title"
               type="text"
               className={cn(
-                'h-auto min-h-0 w-full truncate rounded-sm border-0 bg-transparent px-0 py-0 text-[34px] leading-[1.15] font-semibold tracking-[-0.025em] outline-none focus-visible:ring-1 focus-visible:ring-ring/70 sm:text-[40px] md:text-[40px]',
+                'h-auto min-h-0 w-full truncate rounded-sm border-0 bg-transparent px-0 py-0 text-[34px] leading-[1.15] font-semibold tracking-[-0.025em] outline-none focus-visible:ring-1 focus-visible:ring-ring/70 dark:bg-transparent sm:text-[40px] md:text-[40px]',
                 titleFocused
                   ? 'text-foreground caret-success placeholder:text-muted-foreground'
                   : 'text-transparent caret-transparent placeholder:text-transparent',
@@ -644,6 +596,7 @@ export function Editor({
                       value={body}
                       onChange={onBodyChange}
                       mode={editorMode}
+                      vaultIdentity={vaultIdentity}
                       onOutlineChange={(next) => setHeadings((current) => sameHeadingList(current, next) ? current : next)}
                       onActiveHeadingChange={setActiveHeadingId}
                       outlineNavigationRequest={outlineNavigationRequest}
@@ -679,6 +632,43 @@ export function Editor({
         onOpenChange={setIconPickerOpen}
         onSelect={onIconChange}
       />
+
+      <ConnectionsSheet
+        panels={panels}
+        key={`${vaultIdentity}:${note.id}`}
+        noteId={note.id}
+        title={title}
+        revision={backlinksRevision}
+        onOpenNote={onOpenNote}
+        open={connectionsOpen}
+        onOpenChange={setConnectionsOpen}
+        hideTrigger
+      />
+
+      <Dialog open={pageInfoOpen} onOpenChange={setPageInfoOpen}>
+        <DialogContent className="sm:max-w-md" aria-label="Page information">
+          <DialogHeader>
+            <DialogTitle>Page information</DialogTitle>
+            <DialogDescription>Local Markdown metadata and verification identifiers.</DialogDescription>
+          </DialogHeader>
+          <dl className="space-y-3 text-xs">
+            <div>
+              <dt className="text-[11px] text-muted-foreground">Note ID</dt>
+              <dd className="mt-0.5 font-mono text-[11px] break-all">{note.id}</dd>
+            </div>
+            <div>
+              <dt className="text-[11px] text-muted-foreground">Content hash</dt>
+              <dd className="mt-0.5 font-mono text-[11px] break-all">SHA-256 {note.contentHash}</dd>
+            </div>
+            {note.metadataKeys.length > 0 ? (
+              <div>
+                <dt className="text-[11px] text-muted-foreground">Preserved metadata</dt>
+                <dd className="mt-0.5 break-words">{note.metadataKeys.join(', ')}</dd>
+              </div>
+            ) : null}
+          </dl>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

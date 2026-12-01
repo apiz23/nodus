@@ -5,8 +5,11 @@ import { join } from 'node:path';
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 
-const root = await mkdtemp(join(tmpdir(), 'nodus-markdown-'));
+const workspaceRoot = await mkdtemp(join(tmpdir(), 'nodus-markdown-'));
+const root = join(workspaceRoot, 'vault');
+await mkdir(root, { recursive: true });
 process.env.NODUS_VAULT = root;
+process.env.NODUS_PREFERENCES_PATH = join(workspaceRoot, 'preferences.json');
 let server, browser;
 try {
   server = await createServer({ configFile: 'ui/vite.config.ts', server: { port: 0, strictPort: false } });
@@ -188,6 +191,10 @@ try {
   assert((await readFile(path, 'utf8')).includes('obsolete: keep'), 'Deleting a property definition leaves its Markdown YAML value intact');
   async function vaultRead() { return (await import('yaml')).parse((await readFile(path, 'utf8')).split('---\n')[1].split('\n---')[0]); }
   async function expectText(locator, text) { assert.equal((await locator.textContent()).trim(), text); }
+  async function setRenderMode(name) {
+    await page.getByRole('combobox', { name: 'Markdown rendering mode', exact: true }).click();
+    await page.getByRole('option', { name, exact: true }).click();
+  }
   const tags = page.getByRole('textbox', { name: 'Add tag', exact: true });
   await page.getByRole('button', { name: 'Remove tag planning', exact: true }).waitFor();
   let rejectTagOnce = true;
@@ -246,7 +253,7 @@ try {
   await page.waitForResponse((response) => response.url().includes(`/api/notes/${note.id}`) && !response.url().includes('/tags') && response.request().method() === 'PUT');
   await page.getByText('Saved', { exact: true }).waitFor();
   await page.unroute('**/api/notes/*/tags');
-  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await setRenderMode('Source');
   // Use CodeMirror's public selection API; edits still travel through real
   // toolbar/key events, React drafts, and the normal conditional-save API.
   const editor = async (selection) => page.evaluate(async (selection) => {
@@ -276,9 +283,11 @@ try {
   assert.equal((await editor()).text, original);
   await page.keyboard.press(`${mod}+Shift+x`);
   assert.equal((await editor()).text, '~~hello~~' + original.slice(5));
-  await page.getByRole('button', { name: 'Live', exact: true }).click();
+  await setRenderMode('Live');
   await page.locator('.cm-strikethrough').waitFor();
-  await page.getByTitle('Save note (Ctrl/Cmd+S)').click();
+  if (await page.getByTitle('Save note (Ctrl/Cmd+S)').isEnabled()) {
+    await page.keyboard.press(`${mod}+s`);
+  }
   await page.getByText('Saved', { exact: true }).waitFor();
   const saved = (await request(`/notes/${note.id}`)).note;
   assert.equal(saved.id, note.id);
@@ -286,7 +295,7 @@ try {
   assert(saved.body.includes('[[Target|label]]\n\n- [x] task'));
   assert((await readFile(path, 'utf8')).includes('custom: preserved'));
 
-  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await setRenderMode('Source');
   await body.fill('  first\n  second');
   await editor({ anchor: 0, head: 16 });
   await page.getByRole('button', { name: 'Format Markdown', exact: true }).click();
@@ -319,11 +328,11 @@ try {
   await page.keyboard.press('Enter');
   assert.equal((await editor()).text, '- parent\n- [x] child\n- [ ] ');
   await page.keyboard.type('next');
-  await page.getByRole('button', { name: 'Live', exact: true }).click();
+  await setRenderMode('Live');
   await page.locator('.cm-task-checkbox input').first().waitFor();
   assert.equal(await page.locator('.cm-task-checkbox input').count(), 2);
 
-  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await setRenderMode('Source');
   await body.fill('');
   await format('Insert or edit link');
   assert.equal((await editor()).selected, 'link text');
@@ -419,7 +428,7 @@ try {
   await page.getByText('Saved', { exact: true }).waitFor();
   assert((await request(`/notes/${blankNote.id}`)).note.body.includes('| One | 1 |'), 'Table editing persists through the normal note autosave path');
   await page.getByRole('treeitem', { name: 'Preview page (preview-page.md)', exact: true }).click();
-  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  await setRenderMode('Preview');
   await page.getByRole('article', { name: 'Markdown preview', exact: true }).waitFor();
   const preview = page.getByRole('article', { name: 'Markdown preview', exact: true });
   await preview.getByRole('heading', { name: 'Preview title', level: 1 }).waitFor();
@@ -453,5 +462,5 @@ try {
 } finally {
   await browser?.close();
   await server?.close();
-  await rm(root, { recursive: true, force: true });
+  await rm(workspaceRoot, { recursive: true, force: true });
 }

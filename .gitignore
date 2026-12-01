@@ -1,8 +1,11 @@
-node_modules/
+node_modules
 dist/
 native/executor-lock/build/
 coverage/
 /vault/*
+!/vault/notes/
+!/vault/databases/
+!/vault/database-views/
 !/vault/attachments/
 /vault/attachments/*
 !/vault/attachments/8cf9a347-508a-4b14-8545-7648840cd77c-demo-project-brief.pdf

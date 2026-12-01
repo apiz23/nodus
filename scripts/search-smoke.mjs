@@ -10,7 +10,9 @@ const vault = join(root, 'first');
 const secondVault = join(root, 'second');
 await Promise.all([mkdir(vault), mkdir(secondVault)]);
 process.env.NODUS_VAULT = vault;
+process.env.NODUS_PREFERENCES_PATH = join(root, 'preferences.json');
 process.env.NODUS_VAULT_ROOTS = root;
+process.env.NODUS_NO_AUTO_SEED = '1';
 let server;
 let browser;
 try {

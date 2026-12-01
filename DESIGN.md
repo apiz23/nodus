@@ -1,33 +1,33 @@
 ---
 name: Nodus
-description: Local-first Markdown knowledge workspace — warm paper neutrals, ink text, wide, confident Sora headings over neutral Inter UI and body, moss green as the sole accent.
+description: Local-first Markdown knowledge workspace — parchment neutrals, onyx ink, wide, confident Sora headings over neutral Inter UI and body, Blue Spruce actions, Golden Glow highlights, and Blazing Flame danger.
 colors:
-  background: "#fbfaf7"
-  foreground: "#2b2a26"
-  card: "#ffffff"
-  card-foreground: "#2b2a26"
-  popover: "#ffffff"
-  popover-foreground: "#2b2a26"
-  primary: "#2b2a26"
-  primary-foreground: "#fbfaf7"
-  secondary: "#f0eee9"
-  secondary-foreground: "#2b2a26"
-  muted: "#f1efea"
-  muted-foreground: "#6c675e"
-  accent: "#edeae3"
-  accent-foreground: "#2b2a26"
-  success: "#2f7d63"
-  destructive: "#c7443e"
-  border: "#e6e2da"
-  input: "#ddd8cf"
-  ring: "#2f7d63"
-  sidebar: "#f4f2ed"
-  sidebar-foreground: "#2b2a26"
-  sidebar-border: "#e3dfd6"
-  sidebar-accent: "#e9e6de"
-  selection: "#d5e7de"
-  tooltip: "#2b2a26"
-  tooltip-foreground: "#fbfaf7"
+  background: "#f7f4e9"
+  foreground: "#000f08"
+  card: "#fffdf7"
+  card-foreground: "#000f08"
+  popover: "#fffdf7"
+  popover-foreground: "#000f08"
+  primary: "#136f63"
+  primary-foreground: "#f7f4e9"
+  secondary: "#eae5d6"
+  secondary-foreground: "#000f08"
+  muted: "#efece0"
+  muted-foreground: "#5a625b"
+  accent: "#e7e2cf"
+  accent-foreground: "#000f08"
+  success: "#136f63"
+  destructive: "#d13a10"
+  border: "#ddd6c4"
+  input: "#cfc8b6"
+  ring: "#136f63"
+  sidebar: "#f0ead9"
+  sidebar-foreground: "#000f08"
+  sidebar-border: "#dcd4c0"
+  sidebar-accent: "#e6dfc9"
+  selection: "#e0ca3c"
+  tooltip: "#000f08"
+  tooltip-foreground: "#f7f4e9"
 typography:
   display:
     fontFamily: "\"Sora\", ui-sans-serif, -apple-system, BlinkMacSystemFont, \"Segoe UI\", Helvetica, Arial, sans-serif"
@@ -82,7 +82,7 @@ components:
     height: "32px"
     typography: "{typography.label}"
   button-primary-hover:
-    backgroundColor: "#2b2a26cc"
+    backgroundColor: "#000000cc"
     textColor: "{colors.primary-foreground}"
   button-ghost:
     backgroundColor: "transparent"
@@ -120,40 +120,43 @@ components:
 
 **Creative North Star: "Quiet Craft"**
 
-Nodus is a writing tool that disappears into the page. The world is warm paper, not Notion-gray: every surface is a slightly different temperature of the same warm neutral, and the only chromatic events are moss-green marks — the caret, a wiki link, the active tree row, the dirty→saved transition. Density is lean-operate: a 240px sidebar carries navigation, search, tree, and vault status; everything else is one scrollable editor column.
+Nodus is a writing tool that disappears into the page. The world is a warm parchment canvas over onyx ink, with a field-kit palette: Blue Spruce for action, Golden Glow for attention and focus, and Blazing Flame for danger. Each hue has one job, so the interface stays legible while still feeling alive. Density is lean-operate: a 240px sidebar carries navigation, search, tree, and vault status; everything else is one scrollable editor column.
 
-The system is monochrome-plus-one. Ink (`#2b2a26`) does all structural and action work — text, primary buttons, brand chip. The moss `--success` family (`#2f7d63` light, `#7fbfa6` dark) is reserved for state and connection: links, selection tint, focus rings, caret, active nav, save confirmation, the vault-status dot. Dark mode is a cooler graphite sibling (`#1c1b19` surfaces, `#e8e5df` ink), not a recolor: the same roles, restated.
+The system is multi-accent but rule-bound. Blue Spruce (`#136f63`) carries primary buttons, links, caret, active navigation, and save confirmation. Golden Glow (`#e0ca3c`) marks selection, highlights, and dark-mode focus. Blazing Flame (`#f34213`) is reserved for destructive actions and errors. Onyx (`#000f08`) anchors text and structure; the dark canvas is near-black so the green cast never dominates. Dark mode is a near-black sibling (`#000000` surfaces, `#f7f4e9` ink) with spruce hover surfaces and gold focus rings.
 
 **Key Characteristics:**
-- Warm paper neutrals (light) / cooler graphite neutrals (dark); no pure gray
+- Warm parchment neutrals (light) / onyx neutrals (dark); no cool greys
 - Wide, confident Sora headings over neutral Inter UI and body; monospace only for machine strings (paths, IDs, hashes, code)
-- Ink primary buttons; moss green is the sole accent and appears on ≤~10% of any screen
+- Three accents with strict roles: spruce action/focus, gold attention/selection, flame danger
 - 12px container radius; 1px borders or a soft shadow on a surface — never both
 - Quiet 100–250ms state motion; `prefers-reduced-motion` collapses all of it
 - Icons are Lucide line icons at stroke-width 1.75; no glyph or emoji stand-ins for UI icons
 
 ## Colors
 
-Palette is warm neutral ladder plus one moss accent; the dark theme is a restatement of the same roles on graphite. Frontmatter values are the light theme (canonical); dark overrides follow each role in parens.
+Palette is a warm parchment base over five saturated field colors; the dark theme restates the same roles on onyx. Frontmatter values are the light theme (canonical); dark overrides follow each role in parens.
 
 ### Primary
-- **Ink** (`#2b2a26`; dark `#e8e5df`): all body and UI text, primary button fill, brand chip, tooltip surface. The action color of the system is ink, not the accent.
+- **Onyx** (`#000f08`; dark `#f7f4e9`): all body and UI text, brand chip, tooltip surface, structural strokes.
+- **Blue Spruce** (`--primary` `#136f63`; dark `#4fb3a4`): primary button fill, links, caret, active navigation, save confirmation, vault-status dot.
 
 ### Secondary
-- **Moss** (`--success` `#2f7d63`; dark `#7fbfa6`): the only accent. Wiki links and inline markdown links, editor caret, text selection tint (`#d5e7de` light / `#2f4a41` dark), focus rings (`--ring`), active sidebar nav and tree rows (12% tint), dirty Save button, "Saved" confirmation, vault-status dot, list bullets.
+- **Golden Glow** (`#e0ca3c`): text selection, highlight tint, warning emphasis, and the dark-mode focus ring. Uses black text in dark mode.
+- **Blazing Flame** (`#f34213`): destructive actions, errors, and negative chart values only.
+- **State language:** links are spruce with a 1px underline; active navigation and tree rows use a 12% spruce tint; Save is ghost at rest and solid spruce while dirty; focus rings are spruce in light and gold in dark.
 
 ### Neutral
-- **Paper** (`#fbfaf7`): app background.
-- **Card White** (`#ffffff`): cards, popovers, dialogs.
-- **Sidebar Paper** (`#f4f2ed`; dark `#191817`): sidebar surface, one step deeper than the editor canvas.
-- **Warm Gray Text** (`#6c675e`; dark `#a29c90`): secondary text, placeholders, meta, inactive icons.
-- **Border** (`#e6e2da`; dark `#333130`) and **Input Border** (`#ddd8cf`; dark `#403d39`): 1px structure and field strokes.
-- **Tinted Surfaces** (`#f0eee9` secondary / `#f1efea` muted / `#edeae3` accent hover; dark `#2e2c29` / `#2b2a27` / `#32302c`): selected segments, hover rows, skeletons, chips.
+- **Parchment** (`#f7f4e9`): app background, a warm tint derived from Golden Glow.
+- **Card Cream** (`#fffdf7`): cards, popovers, dialogs.
+- **Sidebar Parchment** (`#f0ead9`; dark `#000000`): sidebar surface, one step deeper than the editor canvas.
+- **Field Text** (`#5a625b`; dark `#a9bfb8`): secondary text, placeholders, meta, inactive icons.
+- **Border** (`#ddd6c4`; dark `#142019`) and **Input Border** (`#cfc8b6`; dark `#25443a`): 1px structure and field strokes.
+- **Tinted Surfaces** (`#eae5d6` secondary / `#efece0` muted / `#e7e2cf` warm hover; dark `#122019` / `#050406` / `#1c2a24`): selected segments, hover rows, skeletons, chips.
 
 ### Named Rules
-**The Moss Rule.** Moss green marks state and connection only: links, caret, selection, focus, active nav/tree, save status. Never a large fill, never a page background, never body text. Its rarity is the point — if a screen reads green, the rule is broken.
+**The Spruce Rule.** Spruce marks action and connection: primary buttons, links, caret, active nav/tree, save status. Golden Glow is attention and focus, Flame is danger — never swap their jobs, and never fill a page background with any of them.
 
-**The Ink Action Rule.** Primary buttons are ink, not moss. Moss appears on a primary-family control only when the control itself is a state event (the Save button turns moss when and only when the note is dirty).
+**The Field-Kit Rule.** Primary buttons are Blue Spruce with parchment text; Onyx carries body text and structure. The Save button is ghost at rest and turns spruce when and only when the note is dirty. Destructive controls are the only place Blazing Flame appears in chrome.
 
 ## Typography
 
@@ -200,10 +203,10 @@ One radius scale derived from `--radius: 0.75rem` (12px): `md` = 0.8× (9.6px) f
 ### Buttons
 Character: compact, ink-first, tactile but quiet. All shadcn-base.
 - **Shape:** rounded-md (9.6px), default height 32px (`h-8`); sizes xs 24px / sm 28px / lg 36px / icon squares.
-- **Primary:** ink fill (`bg-primary`), paper text, hover at 80% ink, `focus-visible:ring-2 ring-ring/80`, active `translate-y-px`.
+- **Primary:** spruce fill (`bg-primary`), parchment text, hover at 80% spruce, `focus-visible:ring-2 ring-ring/80`, active `translate-y-px`.
 - **Ghost:** transparent, hover `bg-muted`; the workhorse for toolbar and sidebar actions.
-- **Outline / Secondary / Destructive / Link:** standard shadcn variants on the warm tokens; destructive is tinted (`bg-destructive/10 text-destructive`), not a solid red block.
-- **Save (stateful):** ghost at rest (`text-muted-foreground`); when dirty becomes `bg-success text-white shadow-sm` with moss focus ring. Moss fill only while dirty.
+- **Outline / Secondary / Destructive / Link:** standard shadcn variants on the parchment tokens; destructive is tinted (`bg-destructive/10 text-destructive`), not a solid red block.
+- **Save (stateful):** ghost at rest (`text-muted-foreground`); when dirty becomes `bg-success text-white shadow-sm` with a spruce focus ring. Spruce fill only while dirty.
 
 ### Inputs / Fields
 - **Shape:** rounded-md (9.6px), height 32px, `border-input`, transparent background.
@@ -213,7 +216,7 @@ Character: compact, ink-first, tactile but quiet. All shadcn-base.
 
 ### Navigation (sidebar + tree)
 - **Sidebar:** 240px desktop, 280px mobile drawer, `bg-sidebar`, `border-r border-sidebar-border`.
-- **Nav rows / tree rows:** 28px tall, 4px radius, 13px text; hover `bg-sidebar-accent`; selected `bg-success/12 font-medium` with moss icon (nav) or moss-tinted row (tree); `focus-visible:ring-2 ring-ring/80`.
+- **Nav rows / tree rows:** 28px tall, 4px radius, 13px text; hover `bg-sidebar-accent`; selected `bg-success/12 font-medium` with spruce icon (nav) or spruce-tinted row (tree); `focus-visible:ring-2 ring-ring/80`.
 - **Tree indent:** 16px per depth; folder chevron rotates 90° open (transition-transform).
 
 ### Cards / Containers
@@ -231,14 +234,14 @@ Character: compact, ink-first, tactile but quiet. All shadcn-base.
 - **Active:** `border-border bg-muted text-foreground shadow-sm`; inactive: transparent border, muted text.
 
 ### Tooltips
-Ink surface (`bg-tooltip`, paper text), rounded-md, 11–12px, 6px 12px padding. Machine payloads (note ID, hash) set in mono.
+Onyx surface (`bg-tooltip`, parchment text), rounded-md, 11–12px, 6px 12px padding. Machine payloads (note ID, hash) set in mono.
 
 ### Signature: Live Markdown editor
 The CodeMirror surface is the product's face:
-- **Caret:** 2px moss bar (`caret-color: var(--success)`), also on body.
-- **Selection:** `--selection` token (moss tint).
-- **Links:** moss, 1px underline, offset 0.18em, underline color `color-mix` of moss at 45%; unresolved wikilinks go muted-gray dashed, ambiguous dotted. Markdown syntax marks hide until the selection touches them.
-- **List bullets:** moss `•` widget replacing the raw `-` mark.
+- **Caret:** 2px spruce bar (`caret-color: var(--success)`), also on body.
+- **Selection:** `--selection` token (light-blue tint).
+- **Links:** spruce, 1px underline, offset 0.18em, underline color `color-mix` of spruce at 45%; unresolved wikilinks go muted-gray dashed, ambiguous dotted. Markdown syntax marks hide until the selection touches them.
+- **List bullets:** spruce `•` widget replacing the raw `-` mark.
 - **Blockquotes:** 2px `border-border` left rule, muted italic.
 - **Inline code / fenced code:** mono on `bg-muted`; fenced at 0.88em.
 - **Headings:** weight 600, tight leading; no gutter, no active-line highlight.
@@ -249,8 +252,8 @@ Lucide React icons, 16px default (`size-4`), stroke-width 1.75 globally. Page ic
 ## Do's and Don'ts
 
 ### Do:
-- **Do** keep moss green (`#2f7d63` / `#7fbfa6`) on state and connection only: links, caret, selection, focus rings, active nav/tree, dirty-save, status dot.
-- **Do** make primary actions ink (`bg-primary`), sized 32px with rounded-md (9.6px) and a `ring-2 ring-ring/80` focus ring.
+- **Do** keep each accent in role: spruce for action/links/focus, gold for selection/highlight, flame for destructive only.
+- **Do** make primary actions blue spruce (`bg-primary`), sized 32px with rounded-md (9.6px) and a `ring-2 ring-ring/80` focus ring.
 - **Do** separate surfaces with 1px borders and tonal steps; reach for `shadow-sm`/overlay shadow only as state or floating elevation.
 - **Do** set Sora for headings and Inter for UI and body; use mono only for paths, IDs, hashes, and code.
 - **Do** keep editor prose at 17px/1.7 inside a 65–75-character measure (max-w-[43rem] sheet).
@@ -258,10 +261,10 @@ Lucide React icons, 16px default (`size-4`), stroke-width 1.75 globally. Page ic
 - **Do** render icons as Lucide line icons at stroke-width 1.75.
 
 ### Don't:
-- **Don't** fill large surfaces, page backgrounds, or body text with moss green — the Moss Rule caps it at small state marks.
+- **Don't** mix accent roles; the Spruce Rule keeps action teal, attention gold, and danger flame.
 - **Don't** pair a 1px border and a shadow on the same resting container.
 - **Don't** introduce a third font family or a decorative display face for titles.
 - **Don't** add kickers, eyebrows, or hard offset (neobrutalist) shadows; the system has neither and must not grow them.
 - **Don't** substitute text glyphs or emoji for UI icons.
-- **Don't** use pure gray neutrals (`#888`-family) or pure black/white chrome; every neutral stays on the warm (light) or graphite (dark) ladder.
+- **Don't** use off-palette grays; every neutral stays on the mist (light) or true-black (dark) ladder.
 - **Don't** use solid destructive red fills for destructive buttons; destructive is tinted (`bg-destructive/10 text-destructive`).

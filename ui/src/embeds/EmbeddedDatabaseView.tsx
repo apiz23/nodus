@@ -1,20 +1,33 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Database, RefreshCw, TriangleAlert } from 'lucide-react';
 import type { DatabaseView } from '../../../src/database/database-view';
 import type { Property } from '../../../src/database/schema';
-import type { UiDatabaseRow } from '../../../src/ui-server/dto';
+import type { LinkableNote } from '../../../src/links/wikilink';
+import type { UiDatabase, UiDatabaseRow } from '../../../src/ui-server/dto';
 import { projectCalendarEvents } from '../../../src/calendar/events';
 import { selectDatabaseRows } from '@/database-table';
+import { DatabaseOpenModeControl } from '@/DatabaseOpenModeControl';
+import {
+  opensDatabaseRowFullPage,
+  peekContainerForMode,
+  useDatabaseOpenMode,
+  type PeekContainerMode,
+} from '@/databaseOpenMode';
 import { formatPropertyValue } from '@/property-value-format';
 import { CalendarView, GalleryView, KanbanView, ListView } from '@/DatabaseLayouts';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { api } from '../api';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { findEmbeddedView, type NodusViewSpec } from './nodusView';
+import { findEmbeddedView, resolveInlineEmbedFilters, type NodusViewSpec } from './nodusView';
 import { resolveEmbedLayout, type EmbedLayout } from './embedLayout';
 import { EMBED_BOARD_CARD_LIMIT, EMBED_BOARD_COLUMN_LIMIT, EMBED_GALLERY_CARD_LIMIT, EMBED_UNDATED_LIMIT } from './embedLimits';
 import { viewDataService } from './viewDataService';
+
+const NotePeekSheet = lazy(() =>
+  import('../NotePeekSheet').then((module) => ({ default: module.NotePeekSheet })),
+);
 
 const VIRTUALIZE_AFTER = 50;
 const ROW_HEIGHT = 38;
@@ -24,6 +37,7 @@ type LoadState =
   | { status: 'error'; message: string; detail: string | null }
   | {
       status: 'ready';
+      database: UiDatabase;
       databaseName: string;
       view: DatabaseView;
       layout: EmbedLayout;
@@ -36,6 +50,7 @@ interface Props {
   spec: NodusViewSpec;
   onOpenNote: (id: string) => void;
   vaultIdentity?: string;
+  notes?: readonly LinkableNote[];
 }
 
 function messageOf(reason: unknown): string {
@@ -166,9 +181,13 @@ export function EmbeddedBody({ layout, rows, properties, height, databaseId, onO
   }
 }
 
-export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '' }: Props) {
+export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '', notes = [] }: Props) {
   const [reload, setReload] = useState(0);
   const [state, setState] = useState<LoadState>({ status: 'loading' });
+  const [openMode, setOpenMode] = useDatabaseOpenMode();
+  const [peekState, setPeekState] = useState<{ noteId: string; mode: PeekContainerMode } | null>(null);
+  const [creatingRow, setCreatingRow] = useState(false);
+  const [rowError, setRowError] = useState<string | null>(null);
 
   useEffect(() => viewDataService.subscribe((databaseId) => {
     if (databaseId === null || databaseId === spec.databaseId) setReload((value) => value + 1);
@@ -177,7 +196,9 @@ export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '' }: Props) 
   useEffect(() => {
     let active = true;
     viewDataService.setVaultIdentity(vaultIdentity);
-    setState({ status: 'loading' });
+    // Keep an already-rendered table mounted across refreshes so open peeks and
+    // in-progress property edits are not discarded; only switch databases show a spinner.
+    setState((current) => (current.status === 'ready' && current.database.id === spec.databaseId ? current : { status: 'loading' }));
     (async () => {
       try {
         const [databases, views, rowData] = await Promise.all([
@@ -197,13 +218,15 @@ export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '' }: Props) 
           return;
         }
         const sorts = saved.view.sorts !== undefined && saved.view.sorts.length > 0 ? saved.view.sorts : [saved.view.sort];
-        const rows = selectDatabaseRows(rowData.rows, database.properties, saved.view.filters, sorts);
+        const effectiveFilters = resolveInlineEmbedFilters(spec.filters, database.properties, saved.view.filters);
+        const rows = selectDatabaseRows(rowData.rows, database.properties, effectiveFilters, sorts);
         const propertyById = new Map(database.properties.map((property) => [property.id, property]));
         const visible = saved.view.visiblePropertyIds.length > 0
           ? saved.view.visiblePropertyIds.flatMap((id) => propertyById.get(id) ?? [])
           : database.properties;
         setState({
           status: 'ready',
+          database,
           databaseName: database.name,
           view: saved.view,
           layout: resolveEmbedLayout(saved.view, database.properties),
@@ -217,7 +240,32 @@ export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '' }: Props) 
       }
     })();
     return () => { active = false; };
-  }, [spec.databaseId, spec.viewId, reload, vaultIdentity]);
+  }, [spec.databaseId, spec.viewId, spec.filters, reload, vaultIdentity]);
+
+  function openEmbeddedRow(noteId: string): void {
+    if (opensDatabaseRowFullPage(openMode)) {
+      onOpenNote(noteId);
+      return;
+    }
+    setPeekState({ noteId, mode: peekContainerForMode(openMode) });
+  }
+
+  async function createEmbeddedRow(): Promise<void> {
+    if (state.status !== 'ready' || creatingRow) return;
+    setCreatingRow(true);
+    setRowError(null);
+    try {
+      const created = await api.createNote({ title: 'New row' });
+      await api.addDatabaseNote(state.database.id, created.note.id, created.note.contentHash);
+      viewDataService.invalidateDatabase(spec.databaseId);
+      setReload((value) => value + 1);
+      openEmbeddedRow(created.note.id);
+    } catch (reason) {
+      setRowError(messageOf(reason));
+    } finally {
+      setCreatingRow(false);
+    }
+  }
 
   const specLabel = useMemo(() => `database ${spec.databaseId.slice(0, 8)}… / view ${spec.viewId.slice(0, 8)}…`, [spec.databaseId, spec.viewId]);
 
@@ -253,20 +301,60 @@ export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '' }: Props) 
         <span className="text-sm font-medium">{state.databaseName}</span>
         <span className="text-xs text-muted-foreground">/ {state.view.name}</span>
         <Badge variant="outline" className="capitalize">{state.layout.kind === 'unsupported' ? state.layout.requested : state.layout.kind}</Badge>
+        {spec.filters && spec.filters.length > 0 ? <Badge variant="outline">{spec.filters.length} inline {spec.filters.length === 1 ? 'filter' : 'filters'}</Badge> : null}
         {state.layout.kind === 'kanban' || state.layout.kind === 'gallery' ? <Badge variant="outline" title="Renders a bounded preview; open the database for every record.">Experimental preview</Badge> : null}
-        <Badge variant="secondary" className="ml-auto tabular-nums">{state.total} {state.total === 1 ? 'row' : 'rows'}</Badge>
-        <Badge variant="outline">Read-only</Badge>
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            disabled={creatingRow}
+            aria-label={`New row in ${state.databaseName}`}
+            title="Create a local note and add it to this database"
+            onClick={() => void createEmbeddedRow()}
+          >
+            {creatingRow ? 'Creating…' : '+ New row'}
+          </Button>
+          <DatabaseOpenModeControl compact value={openMode} onChange={setOpenMode} ariaLabel={`Open ${state.databaseName} rows in`} />
+          <Badge variant="secondary" className="tabular-nums">{state.total} {state.total === 1 ? 'row' : 'rows'}</Badge>
+          <Badge variant="outline">Read-only</Badge>
+        </div>
       </header>
+      {rowError === null ? null : (
+        <p role="alert" className="border-b bg-destructive/5 px-3 py-2 text-xs text-destructive">Could not create a row: {rowError}</p>
+      )}
       <EmbeddedBody
         layout={state.layout}
         rows={state.rows}
         properties={state.properties}
         height={spec.height}
         databaseId={spec.databaseId}
-        onOpenNote={onOpenNote}
+        onOpenNote={openEmbeddedRow}
       />
       {state.total > VIRTUALIZE_AFTER && state.layout.kind === 'table' ? (
         <p className="border-t px-3 py-1.5 text-[11px] text-muted-foreground">Virtualised table: {state.total} rows, rendered on scroll.</p>
+      ) : null}
+      {peekState !== null ? (
+        <Suspense fallback={null}>
+          <NotePeekSheet
+            noteId={peekState.noteId}
+            mode={peekState.mode}
+            onModeChange={(next) => {
+              setPeekState((current) => current === null ? current : { ...current, mode: next });
+              setOpenMode(next);
+            }}
+            database={state.database}
+            row={state.rows.find((item) => item.noteId === peekState.noteId) ?? null}
+            notes={notes}
+            vaultIdentity={vaultIdentity}
+            onClose={() => setPeekState(null)}
+            onOpenFullPage={(id) => onOpenNote(id)}
+            onRowChanged={() => {
+              viewDataService.invalidateDatabase(spec.databaseId);
+              setReload((value) => value + 1);
+            }}
+          />
+        </Suspense>
       ) : null}
     </section>
   );

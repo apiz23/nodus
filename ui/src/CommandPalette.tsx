@@ -1,21 +1,24 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
   Activity,
+  ArrowLeft,
   ArrowLeftRight,
   Bookmark,
+  CalendarCheck,
   CircleHelp,
   Compass,
   CopyPlus,
   Database,
   FileText,
-  GitMerge,
   FolderClosed,
+  FolderKanban,
   FolderOpen,
   HardDrive,
   History,
   Keyboard,
   ListFilter,
   ListTodo,
+  Loader2,
   Maximize2,
   Minimize2,
   Moon,
@@ -37,6 +40,7 @@ import type { RecentNote } from './recentNavigation';
 import { useNoteSearch } from './useNoteSearch';
 import { SearchResultContext } from './SearchResultContext';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { PageIcon } from './PageIcon';
 import {
   CommandDialog,
@@ -83,10 +87,12 @@ export interface PaletteCommandDeps {
   onOpenNote: (id: string) => void | Promise<void>;
   onView: (view: View) => void;
   onOpenDatabase?: (id: string) => void;
+  onOpenProject?: (projectName: string) => void;
   onOpenFolder?: (path: string) => void;
   onOpenRecent: () => void;
   onOpenShortcuts: () => void;
   databases: ReadonlyArray<{ id: string; name: string }>;
+  projects?: readonly string[];
   folders: readonly string[];
   theme: 'light' | 'dark';
   onToggleTheme: () => void;
@@ -106,6 +112,10 @@ export interface PaletteCommandDeps {
   onReloadNote: () => void;
   canOpenAutomations: boolean;
   onOpenAutomations: () => void;
+  selectedProject?: string | null;
+  onQuickAppendDaily?: (text: string) => Promise<void>;
+  onQuickCreateTask?: (input: { title: string; projectName?: string | null }) => Promise<void>;
+  onStartQuickCapture?: (mode: 'daily' | 'task') => void;
 }
 
 /**
@@ -115,7 +125,26 @@ export interface PaletteCommandDeps {
  * palette never offers an action that cannot run safely.
  */
 export function buildPaletteCommands(deps: PaletteCommandDeps): PaletteCommand[] {
+  const captureCommands: PaletteCommand[] = [
+    ...(deps.onQuickAppendDaily && deps.onStartQuickCapture ? [{
+      id: 'quick-capture-daily',
+      title: "Log to today's daily note",
+      keywords: 'quick capture daily log append journal note',
+      category: 'Notes' as const,
+      icon: <CalendarCheck />,
+      run: () => deps.onStartQuickCapture?.('daily'),
+    }] : []),
+    ...(deps.onQuickCreateTask && deps.onStartQuickCapture ? [{
+      id: 'quick-capture-task',
+      title: 'Quick add task to project',
+      keywords: 'quick capture task todo project add bug',
+      category: 'Notes' as const,
+      icon: <ListTodo />,
+      run: () => deps.onStartQuickCapture?.('task'),
+    }] : []),
+  ];
   const definitions: PaletteCommand[] = [
+    ...captureCommands,
     ...deps.recentNotes.map((note): PaletteCommand => ({
       id: `recent:${note.id}`,
       title: note.title || 'Untitled note',
@@ -180,6 +209,14 @@ export function buildPaletteCommands(deps: PaletteCommandDeps): PaletteCommand[]
       run: deps.onReloadNote,
     },
     {
+      id: 'view-today',
+      title: 'Today',
+      keywords: 'daily note focus home landing',
+      category: 'Navigation',
+      icon: <CalendarCheck />,
+      run: () => deps.onView('today'),
+    },
+    {
       id: 'view-notes',
       title: 'All notes',
       keywords: 'workspace pages home',
@@ -194,14 +231,6 @@ export function buildPaletteCommands(deps: PaletteCommandDeps): PaletteCommand[]
       category: 'Navigation',
       icon: <ListTodo />,
       run: () => deps.onView('tasks'),
-    },
-    {
-      id: 'view-conflicts',
-      title: 'Conflicts',
-      keywords: 'sync conflict resolution relay incoming local remote merge recovery history',
-      category: 'Navigation',
-      icon: <GitMerge />,
-      run: () => deps.onView('conflicts'),
     },
     {
       id: 'view-discovery',
@@ -359,6 +388,14 @@ export function buildPaletteCommands(deps: PaletteCommandDeps): PaletteCommand[]
       icon: <Database />,
       run: () => deps.onOpenDatabase?.(database.id),
     })),
+    ...(deps.projects ?? []).map((project): PaletteCommand => ({
+      id: `project:${project}`,
+      title: `Open project: ${project}`,
+      keywords: `project hub workspace ${project}`,
+      category: 'Navigation',
+      icon: <FolderKanban />,
+      run: () => deps.onOpenProject?.(project),
+    })),
     ...deps.folders.map((folder): PaletteCommand => ({
       id: `folder:${folder}`,
       title: `Open folder: ${folder}`,
@@ -385,10 +422,12 @@ interface CommandPaletteProps {
   onOpenNote: (id: string) => void | Promise<void>;
   onView: (view: View) => void;
   onOpenDatabase?: (id: string) => void;
+  onOpenProject?: (projectName: string) => void;
   onOpenFolder?: (path: string) => void;
   onOpenRecent: () => void;
   onOpenShortcuts: () => void;
   databases?: ReadonlyArray<{ id: string; name: string }>;
+  projects?: readonly string[];
   folders?: readonly string[];
   recentNotes?: readonly RecentNote[];
   theme: 'light' | 'dark';
@@ -411,6 +450,10 @@ interface CommandPaletteProps {
   onReloadNote: () => void;
   canOpenAutomations: boolean;
   onOpenAutomations: () => void;
+  selectedProject?: string | null;
+  onQuickAppendDaily?: (text: string) => Promise<void>;
+  onQuickCreateTask?: (input: { title: string; projectName?: string | null }) => Promise<void>;
+  onStartQuickCapture?: (mode: 'daily' | 'task') => void;
 }
 
 export function CommandPalette({
@@ -426,10 +469,12 @@ export function CommandPalette({
   onOpenNote,
   onView,
   onOpenDatabase,
+  onOpenProject,
   onOpenFolder,
   onOpenRecent,
   onOpenShortcuts,
   databases = [],
+  projects = [],
   folders = [],
   recentNotes = [],
   theme,
@@ -452,6 +497,9 @@ export function CommandPalette({
   onReloadNote,
   canOpenAutomations,
   onOpenAutomations,
+  selectedProject = null,
+  onQuickAppendDaily,
+  onQuickCreateTask,
 }: CommandPaletteProps) {
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const restoreFocusRef = useRef(true);
@@ -459,8 +507,15 @@ export function CommandPalette({
   const [executionError, setExecutionError] = useState<string | null>(null);
   const [lastCommand, setLastCommand] = useState<PaletteCommand | null>(null);
   const [runningId, setRunningId] = useState<string | null>(null);
+  const [captureMode, setCaptureMode] = useState<null | 'daily' | 'task'>(null);
+  const [captureText, setCaptureText] = useState('');
+  const [captureProject, setCaptureProject] = useState(selectedProject ?? '');
+  const [capturing, setCapturing] = useState(false);
+  const trimmedLower = query.trim().toLowerCase();
+  const isCapturePrefix = (trimmedLower.startsWith('log:') && Boolean(onQuickAppendDaily))
+    || (trimmedLower.startsWith('task:') && Boolean(onQuickCreateTask));
   // Same query + same filters as the sidebar must produce the same results.
-  const { results, searching, error, retry, metadataIssueCount, catalogIssue } = useNoteSearch(query, vaultKey, revision, open, filters, filterLogic);
+  const { results, searching, error, retry, metadataIssueCount, catalogIssue } = useNoteSearch(query, vaultKey, revision, open && captureMode === null && !isCapturePrefix, filters, filterLogic);
   const platform = detectPlatform();
 
   useEffect(() => {
@@ -469,8 +524,19 @@ export function CommandPalette({
       setExecutionError(null);
       setLastCommand(null);
       setRunningId(null);
+      setCaptureMode(null);
+      setCaptureText('');
+      setCaptureProject(selectedProject ?? '');
+      setCapturing(false);
     }
-  }, [open]);
+  }, [open, selectedProject]);
+
+  const startQuickCapture = (mode: 'daily' | 'task') => {
+    setExecutionError(null);
+    setCaptureText('');
+    setCaptureProject(selectedProject ?? '');
+    setCaptureMode(mode);
+  };
 
   const commands = useMemo(() => buildPaletteCommands({
     recentNotes,
@@ -480,10 +546,12 @@ export function CommandPalette({
     onOpenNote,
     onView,
     onOpenDatabase,
+    onOpenProject,
     onOpenFolder,
     onOpenRecent,
     onOpenShortcuts,
     databases,
+    projects,
     folders,
     theme,
     onToggleTheme,
@@ -503,6 +571,10 @@ export function CommandPalette({
     onReloadNote,
     canOpenAutomations,
     onOpenAutomations,
+    selectedProject,
+    onQuickAppendDaily,
+    onQuickCreateTask,
+    onStartQuickCapture: startQuickCapture,
   }), [
     canManageNote,
     canOpenAutomations,
@@ -517,11 +589,14 @@ export function CommandPalette({
     onOpenFolder,
     onOpenGettingStarted,
     onOpenNote,
+    onOpenProject,
     onOpenRecent,
     onOpenSearchFilters,
     onOpenSearchLibrary,
     onOpenSettingsSection,
     onOpenShortcuts,
+    onQuickAppendDaily,
+    onQuickCreateTask,
     onReloadNote,
     onRenameNote,
     onSaveNote,
@@ -531,10 +606,44 @@ export function CommandPalette({
     onToggleTheme,
     onCreateNote,
     onView,
+    projects,
     recentNotes,
+    selectedProject,
     sidebarCollapsed,
     theme,
   ]);
+
+  const inlineCaptureCommands = useMemo(() => {
+    const trimmed = query.trim();
+    const list: PaletteCommand[] = [];
+    if (trimmed.toLowerCase().startsWith('log:') && onQuickAppendDaily) {
+      const payload = trimmed.slice(4).trim();
+      if (payload !== '') {
+        list.push({
+          id: 'inline-capture-daily',
+          title: `Log to daily note: ${payload}`,
+          keywords: trimmed,
+          category: 'Notes',
+          icon: <CalendarCheck />,
+          run: () => onQuickAppendDaily(payload),
+        });
+      }
+    }
+    if (trimmed.toLowerCase().startsWith('task:') && onQuickCreateTask) {
+      const payload = trimmed.slice(5).trim();
+      if (payload !== '') {
+        list.push({
+          id: 'inline-capture-task',
+          title: `Add task${selectedProject ? ` (${selectedProject})` : ''}: ${payload}`,
+          keywords: trimmed,
+          category: 'Notes',
+          icon: <ListTodo />,
+          run: () => onQuickCreateTask({ title: payload, projectName: selectedProject }),
+        });
+      }
+    }
+    return list;
+  }, [onQuickAppendDaily, onQuickCreateTask, query, selectedProject]);
 
   const visibleCommands = useMemo(() => {
     // Recent notes are a convenience launchpad for the empty state. Once the
@@ -542,19 +651,24 @@ export function CommandPalette({
     const searchable = query.trim() === ''
       ? commands
       : commands.filter((command) => command.category !== 'Recent notes');
-    return searchCommands(searchable, query);
-  }, [commands, query]);
+    return [...inlineCaptureCommands, ...searchCommands(searchable, query)];
+  }, [commands, inlineCaptureCommands, query]);
   const commandGroups = useMemo(() => groupCommands(visibleCommands), [visibleCommands]);
   // Mirror the sidebar: a non-empty query or any active metadata filter means
   // server-ranked note results own the surface.
-  const noteResultsVisible = query.trim() !== '' || filters.length > 0;
-  const noResults = !searching && error === null && visibleCommands.length === 0
+  const noteResultsVisible = !isCapturePrefix && (query.trim() !== '' || filters.length > 0);
+  const searchErrorVisible = !isCapturePrefix && error !== null;
+  const noResults = !searching && !searchErrorVisible && visibleCommands.length === 0
     && (!noteResultsVisible || results.length === 0);
 
   const close = () => onOpenChange(false);
 
   const execute = async (command: PaletteCommand): Promise<void> => {
     if (runningId !== null || command.disabled === true) return;
+    if (command.id === 'quick-capture-daily' || command.id === 'quick-capture-task') {
+      startQuickCapture(command.id === 'quick-capture-daily' ? 'daily' : 'task');
+      return;
+    }
     setExecutionError(null);
     setLastCommand(command);
     setRunningId(command.id);
@@ -566,6 +680,29 @@ export function CommandPalette({
       return;
     }
     setExecutionError(result.error ?? 'The command could not be completed.');
+  };
+
+  const submitQuickCapture = async () => {
+    const trimmed = captureText.trim();
+    if (trimmed === '' || capturing) return;
+    setCapturing(true);
+    setExecutionError(null);
+    try {
+      if (captureMode === 'daily') {
+        await onQuickAppendDaily?.(trimmed);
+      } else if (captureMode === 'task') {
+        await onQuickCreateTask?.({
+          title: trimmed,
+          projectName: captureProject.trim() === '' ? null : captureProject,
+        });
+      }
+      restoreFocusRef.current = false;
+      close();
+    } catch (err) {
+      setExecutionError(err instanceof Error ? err.message : 'Quick capture failed.');
+    } finally {
+      setCapturing(false);
+    }
   };
 
   const onChange = (value: string) => {
@@ -596,11 +733,85 @@ export function CommandPalette({
         }
       }}
     >
+      {captureMode !== null ? (
+        <form
+          className="flex flex-col gap-3 p-4"
+          aria-label={captureMode === 'daily' ? "Log to today's daily note" : 'Quick add task'}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submitQuickCapture();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              event.stopPropagation();
+              setCaptureMode(null);
+              setExecutionError(null);
+            }
+          }}
+        >
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label="Back to command search"
+              onClick={() => {
+                setCaptureMode(null);
+                setExecutionError(null);
+              }}
+            >
+              <ArrowLeft />
+            </Button>
+            <div className="text-sm font-medium">
+              {captureMode === 'daily' ? "Log to today's daily note" : 'Quick add task'}
+            </div>
+          </div>
+          <Input
+            autoFocus
+            value={captureText}
+            onChange={(event) => setCaptureText(event.target.value)}
+            placeholder={captureMode === 'daily' ? 'What are you working on or noticing?' : 'Task title…'}
+            aria-label={captureMode === 'daily' ? 'Daily note entry' : 'Quick task title'}
+            disabled={capturing}
+          />
+          {captureMode === 'task' && projects.length > 0 ? (
+            <label className="flex items-center gap-2 text-xs text-muted-foreground">
+              <span>Project</span>
+              <select
+                aria-label="Task project"
+                value={captureProject}
+                onChange={(event) => setCaptureProject(event.target.value)}
+                disabled={capturing}
+                className="h-8 flex-1 rounded-md border bg-background px-2 text-xs text-foreground"
+              >
+                <option value="">No project</option>
+                {projects.map((projectName) => (
+                  <option key={projectName} value={projectName}>{projectName}</option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          {executionError !== null ? (
+            <p role="alert" className="text-xs text-destructive">{executionError}</p>
+          ) : null}
+          <div className="flex items-center justify-end gap-2">
+            <Button type="button" variant="ghost" size="sm" onClick={() => setCaptureMode(null)} disabled={capturing}>
+              Cancel
+            </Button>
+            <Button type="submit" size="sm" disabled={capturing || captureText.trim() === ''}>
+              {capturing ? <Loader2 data-icon="inline-start" className="animate-spin" /> : null}
+              {capturing ? 'Saving…' : captureMode === 'daily' ? 'Log Entry' : 'Add Task'}
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <>
       <CommandInput
         value={query}
         onValueChange={onChange}
         aria-label="Search notes or commands"
-        placeholder="Search notes or type a command…"
+        placeholder="Search notes or type a command… (or task: / log:)"
         autoFocus
       />
       <CommandList aria-busy={searching} className="max-h-[min(420px,60vh)]" aria-label="Command results">
@@ -615,7 +826,7 @@ export function CommandPalette({
           </div>
         )}
 
-        {error === null ? null : (
+        {!searchErrorVisible ? null : (
           <div className="flex flex-col items-center gap-2 py-4 text-center text-sm text-destructive" role="alert">
             {error}
             <Button type="button" variant="outline" size="sm" onClick={retry}>Retry search</Button>
@@ -693,6 +904,8 @@ export function CommandPalette({
           </>
         ) : null}
       </CommandList>
+        </>
+      )}
     </CommandDialog>
   );
 }

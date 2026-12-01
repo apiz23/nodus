@@ -18,7 +18,10 @@ export async function isInsideRoot(root: string, target: string): Promise<boolea
 export function resolveInsideRoot(root: string, relativePath: string): string {
   const target = resolve(root, ...relativePath.split('/'));
   const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
-  if (!target.startsWith(prefix)) {
+  const inside = process.platform === 'win32'
+    ? target.toLowerCase().startsWith(prefix.toLowerCase())
+    : target.startsWith(prefix);
+  if (!inside) {
     throw new StorageError('UNSAFE_PATH', `Path "${relativePath}" escapes the vault root`, {
       path: relativePath,
     });

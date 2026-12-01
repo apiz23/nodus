@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EditorSelection } from '@codemirror/state';
+import { EditorSelection, type EditorState } from '@codemirror/state';
 import { insertNodusViewBlock } from '@/editor/markdownCommands';
 import { createEditorState } from '../ui/src/editor/createEditorState.js';
 

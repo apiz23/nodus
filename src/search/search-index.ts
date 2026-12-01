@@ -1,5 +1,5 @@
 import type { Note } from '../domain/note.js';
-import { readPageIcon } from '../ui-server/page-icon.js';
+import { readPageIcon } from '../domain/page-icon.js';
 import { canonicalizePropertyValue, projectPropertyValues, propertyOptionLabels, type NotePropertyValue, type PropertyCatalog } from '../properties/catalog.js';
 import { matchesNoteFilters, type NoteFilter, type NoteFilterLogic } from './note-filters.js';
 import { parseSearchQuery, type ParsedSearchQuery } from './query.js';

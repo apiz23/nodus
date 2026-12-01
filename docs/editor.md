@@ -75,7 +75,7 @@ Outline updates are debounced until 120 ms after the latest document edit. Synta
 
 - Preview and Live are read-only renderings of the Markdown draft; edits still happen in CodeMirror and save through the existing autosave/storage path.
 - Code highlighting uses a small local tokenizer with theme-colored common tokens rather than language-specific grammars. Unknown constructs remain readable plain code.
-- Image files are not copied or managed by Nodus; their existing vault paths remain the source. SVG is intentionally unsupported.
+- Images can reference existing vault paths or be uploaded/pasted through the managed attachment pipeline (UUID-prefixed files under `attachments/`). SVG is intentionally unsupported.
 - Task checkboxes are interactive widgets that perform a minimal source transaction. They use the normal undo history.
 - Wiki links resolve against the note summaries. Resolved links open on `Mod/Ctrl+click`; ambiguous and unresolved links never choose a target implicitly. Plain click places the source cursor and reveals the raw link.
 - This is not a block editor. There are no nested block handles, drag-to-reorder blocks, slash menus, or HTML table widgets.

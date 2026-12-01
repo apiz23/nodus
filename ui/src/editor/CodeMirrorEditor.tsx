@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Annotation, Compartment, Text } from '@codemirror/state';
+import { Annotation, Compartment, Prec, Text } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
 import type { LinkableNote } from '../../../src/links/wikilink.js';
@@ -8,6 +8,8 @@ import { liveMarkdown } from './liveMarkdown.js';
 import { editorTheme } from './theme.js';
 import { MarkdownToolbar } from './MarkdownToolbar.js';
 import { AttachmentBrowser } from './AttachmentBrowser.js';
+import { SlashCommandMenu } from './SlashCommandMenu.js';
+import { detectSlashTrigger, filterSlashCommands, type SlashCommandItem, type SlashTriggerMatch } from './slashCommands.js';
 import { Button } from '@/components/ui/button';
 import { api } from '../api.js';
 import { attachmentMarkdown, insertAttachmentMarkdown } from './attachmentMarkdown.js';
@@ -29,6 +31,7 @@ export interface CodeMirrorEditorProps {
   taskNavigationRequest?: { line: number; sequence: number } | null;
   notePath: string;
   className?: string;
+  vaultIdentity?: string;
   'aria-label'?: string;
 }
 
@@ -40,7 +43,45 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps) {
   const bookmarkRef = useRef<number | null>(null);
   const uploadBookmarksRef = useRef(new Set<{ position: number }>());
   const [attachmentsOpen, setAttachmentsOpen] = useState(false);
+  const [embedOpen, setEmbedOpen] = useState(false);
   const [attachmentStatus, setAttachmentStatus] = useState('');
+  const [slashMatch, setSlashMatch] = useState<(SlashTriggerMatch & { position: { top: number; left: number } }) | null>(null);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const slashMatchRef = useRef(slashMatch);
+  const slashIndexRef = useRef(slashIndex);
+  const dismissedSlashFromRef = useRef<number | null>(null);
+
+  slashMatchRef.current = slashMatch;
+  slashIndexRef.current = slashIndex;
+
+  const applySlashItem = useCallback((item: SlashCommandItem) => {
+    const view = viewRef.current;
+    const match = slashMatchRef.current;
+    if (view === null || match === null) return;
+    if (item.kind === 'embed-database') {
+      view.dispatch({
+        changes: { from: match.from, to: match.to, insert: '' },
+        selection: { anchor: match.from },
+        userEvent: 'input',
+      });
+      setSlashMatch(null);
+      setEmbedOpen(true);
+      return;
+    }
+    const snippet = item.snippet ?? '';
+    const cursor = match.from + (item.cursorOffset ?? snippet.length);
+    view.dispatch({
+      changes: { from: match.from, to: match.to, insert: snippet },
+      selection: { anchor: cursor },
+      userEvent: 'input',
+      scrollIntoView: true,
+    });
+    setSlashMatch(null);
+    view.focus();
+  }, []);
+
+  const applySlashItemRef = useRef(applySlashItem);
+  applySlashItemRef.current = applySlashItem;
 
   propsRef.current = props;
   onOpenNoteRef.current = props.onOpenNote;
@@ -103,6 +144,32 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps) {
         if (bookmarkRef.current !== null) bookmarkRef.current = update.changes.mapPos(bookmarkRef.current, 1);
         for (const bookmark of uploadBookmarksRef.current) bookmark.position = update.changes.mapPos(bookmark.position, 1);
       }
+      if (update.docChanged || update.selectionSet) {
+        const isRemote = update.transactions.some((tr) => tr.annotation(remoteAnnotation));
+        if (isRemote) {
+          setSlashMatch(null);
+          dismissedSlashFromRef.current = null;
+        } else {
+          const detected = detectSlashTrigger(update.state);
+          if (detected === null) {
+            dismissedSlashFromRef.current = null;
+            setSlashMatch(null);
+          } else if (dismissedSlashFromRef.current !== detected.from) {
+            dismissedSlashFromRef.current = null;
+            const coords = update.view.coordsAtPos(detected.from);
+            const viewportWidth = typeof window === 'undefined' ? 1280 : window.innerWidth;
+            const viewportHeight = typeof window === 'undefined' ? 800 : window.innerHeight;
+            const top = coords ? Math.min(coords.bottom + 4, Math.max(12, viewportHeight - 280)) : 120;
+            const left = coords ? Math.min(coords.left, Math.max(12, viewportWidth - 300)) : 24;
+            setSlashMatch((previous) => {
+              if (previous?.from !== detected.from || previous?.query !== detected.query) {
+                setSlashIndex(0);
+              }
+              return { ...detected, position: { top, left } };
+            });
+          }
+        }
+      }
       if (!update.docChanged) return;
       const isRemote = update.transactions.some((tr) => tr.annotation(remoteAnnotation));
       if (isRemote) return;
@@ -111,6 +178,64 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps) {
         propsRef.current.onChange(next);
       }
     });
+    const slashKeymapExtension = Prec.highest(keymap.of([
+      {
+        key: 'ArrowDown',
+        run: () => {
+          const current = slashMatchRef.current;
+          if (!current) return false;
+          const items = filterSlashCommands(current.query);
+          if (items.length === 0) return false;
+          setSlashIndex((index) => (index + 1) % items.length);
+          return true;
+        },
+      },
+      {
+        key: 'ArrowUp',
+        run: () => {
+          const current = slashMatchRef.current;
+          if (!current) return false;
+          const items = filterSlashCommands(current.query);
+          if (items.length === 0) return false;
+          setSlashIndex((index) => (index - 1 + items.length) % items.length);
+          return true;
+        },
+      },
+      {
+        key: 'Enter',
+        run: () => {
+          const current = slashMatchRef.current;
+          if (!current) return false;
+          const items = filterSlashCommands(current.query);
+          const item = items[slashIndexRef.current] ?? items[0];
+          if (!item) return false;
+          applySlashItemRef.current(item);
+          return true;
+        },
+      },
+      {
+        key: 'Tab',
+        run: () => {
+          const current = slashMatchRef.current;
+          if (!current) return false;
+          const items = filterSlashCommands(current.query);
+          const item = items[slashIndexRef.current] ?? items[0];
+          if (!item) return false;
+          applySlashItemRef.current(item);
+          return true;
+        },
+      },
+      {
+        key: 'Escape',
+        run: () => {
+          const current = slashMatchRef.current;
+          if (!current) return false;
+          dismissedSlashFromRef.current = current.from;
+          setSlashMatch(null);
+          return true;
+        },
+      },
+    ]));
     const attachmentEvents = EditorView.domEventHandlers({
       paste(event, view) {
         const clipboard = (event as ClipboardEvent).clipboardData;
@@ -163,9 +288,10 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps) {
             'aria-multiline': 'true',
           }),
           history(),
+          slashKeymapExtension,
           keymap.of([...defaultKeymap, ...historyKeymap]),
           liveCompartment.of(
-            live ? liveMarkdown({ notes: initial.notes, onOpenNote: openNote }) : [],
+            live ? liveMarkdown({ notes: initial.notes, onOpenNote: openNote, vaultIdentity: initial.vaultIdentity }) : [],
           ),
           placeholder('Start writing in Markdown…'),
           documentOutline(() => ({
@@ -230,23 +356,39 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps) {
     view.dispatch({
       effects: liveCompartment.reconfigure(
         props.mode === 'live'
-          ? liveMarkdown({ notes: props.notes, onOpenNote: openNote })
+          ? liveMarkdown({ notes: props.notes, onOpenNote: openNote, vaultIdentity: props.vaultIdentity })
           : [],
       ),
     });
-  }, [openNote, props.mode, props.notes]);
+  }, [openNote, props.mode, props.notes, props.vaultIdentity]);
+
+  const slashItems = slashMatch ? filterSlashCommands(slashMatch.query) : [];
 
   return (
     <div className={props.className}>
       <div className="mb-2 flex items-center gap-2">
-      <MarkdownToolbar onCommand={(command) => {
-        const view = viewRef.current;
-        return view !== null && command(view);
-      }} onFocus={() => viewRef.current?.focus()} />
+      <MarkdownToolbar
+        onCommand={(command) => {
+          const view = viewRef.current;
+          return view !== null && command(view);
+        }}
+        onFocus={() => viewRef.current?.focus()}
+        embedOpen={embedOpen}
+        onEmbedOpenChange={setEmbedOpen}
+      />
       <Button type="button" variant="ghost" size="xs" onMouseDown={(event) => event.preventDefault()} onClick={() => { if (viewRef.current) rememberCursor(viewRef.current); setAttachmentsOpen(true); }} aria-label="Open attachments">Attachments</Button>
       </div>
       {attachmentStatus && <p role="status" className="mb-2 text-xs text-muted-foreground">{attachmentStatus}</p>}
       <div ref={ref} />
+      {slashMatch !== null ? (
+        <SlashCommandMenu
+          items={slashItems}
+          activeIndex={Math.min(slashIndex, Math.max(0, slashItems.length - 1))}
+          position={slashMatch.position}
+          onHighlight={setSlashIndex}
+          onSelect={applySlashItem}
+        />
+      ) : null}
       <AttachmentBrowser open={attachmentsOpen} onOpenChange={(next) => { setAttachmentsOpen(next); if (!next) viewRef.current?.focus(); }} notePath={props.notePath} noteBody={props.value} onInsert={insertAtBookmark} />
     </div>
   );

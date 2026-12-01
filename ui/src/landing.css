@@ -11,21 +11,20 @@
   --nl-gutter: clamp(1.25rem, 4vw, 2.5rem);
   --nl-hair: color-mix(in oklab, var(--foreground) 14%, transparent);
   --nl-soft-hair: color-mix(in oklab, var(--foreground) 8%, transparent);
-  --nl-moss-soft: color-mix(in oklab, var(--success) 18%, transparent);
-  --nl-inv-bg: #232220;
-  --nl-inv-fg: #f7f4ee;
-  --nl-inv-muted: #b8b1a4;
-  --nl-inv-line: rgb(247 244 238 / 0.16);
+  --nl-inv-bg: #0b3a34;
+  --nl-inv-fg: #f7f4e9;
+  --nl-inv-muted: #d8cfb0;
+  --nl-inv-line: rgb(224 202 60 / 0.3);
   overflow-x: clip;
 }
 
 .dark .nl-page {
   --nl-hair: color-mix(in oklab, var(--foreground) 16%, transparent);
   --nl-soft-hair: color-mix(in oklab, var(--foreground) 9%, transparent);
-  --nl-inv-bg: #121110;
-  --nl-inv-fg: #eeebe3;
-  --nl-inv-muted: #a7a093;
-  --nl-inv-line: rgb(238 235 227 / 0.15);
+  --nl-inv-bg: #0a1f19;
+  --nl-inv-fg: #f7f4e9;
+  --nl-inv-muted: #d8cfb0;
+  --nl-inv-line: rgb(224 202 60 / 0.26);
 }
 
 .nl-shell {
@@ -100,10 +99,13 @@
 }
 
 .nl-nav-inner {
-  display: flex;
+  display: grid;
+  /* Equal outer columns keep the link pill optically centred no matter how
+     wide the wordmark or the action cluster becomes. */
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   min-height: 4.5rem;
   align-items: center;
-  gap: 1.5rem;
+  column-gap: clamp(1rem, 3vw, 2.5rem);
   width: 100%;
   max-width: var(--nl-shell);
   margin-inline: auto;
@@ -134,24 +136,28 @@
 .nl-nav-links {
   display: flex;
   align-items: center;
-  gap: 0.3rem;
-  margin-inline: auto;
-  padding: 0.28rem;
+  justify-self: center;
+  gap: 0.15rem;
+  padding: 0.3rem;
   border: 1px solid var(--nl-soft-hair);
   border-radius: 999px;
-  background: color-mix(in oklab, var(--card) 72%, transparent);
+  background: color-mix(in oklab, var(--card) 86%, transparent);
+  box-shadow:
+    0 1px 0 color-mix(in oklab, var(--foreground) 4%, transparent),
+    0 16px 32px -28px color-mix(in oklab, var(--foreground) 45%, transparent);
 }
 
 .nl-nav-link {
   position: relative;
   display: inline-flex;
-  min-height: 2.25rem;
+  min-height: 2.3rem;
   align-items: center;
   gap: 0.3rem;
   border-radius: 999px;
-  padding: 0 0.9rem;
-  font-size: 0.79rem;
+  padding: 0 0.92rem;
+  font-size: 0.8rem;
   font-weight: 500;
+  letter-spacing: -0.005em;
   color: var(--muted-foreground);
   text-decoration: none;
   transition: color 180ms ease, background-color 180ms ease;
@@ -159,7 +165,7 @@
 
 .nl-nav-link:hover {
   color: var(--foreground);
-  background: var(--muted);
+  background: color-mix(in oklab, var(--foreground) 7%, transparent);
 }
 
 .nl-nav-link::after {
@@ -182,15 +188,21 @@
 .nl-nav-actions {
   display: flex;
   align-items: center;
+  justify-self: end;
   gap: 0.5rem;
-  margin-left: auto;
 }
 
 .nl-theme-button {
-  inline-size: 2.55rem;
-  block-size: 2.55rem;
+  inline-size: 2.5rem;
+  block-size: 2.5rem;
   border-radius: 999px;
   border: 1px solid transparent;
+  color: var(--muted-foreground);
+}
+
+.nl-theme-button:hover {
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--foreground) 7%, transparent);
 }
 
 .nl-nav-cta {
@@ -308,7 +320,7 @@
 .nl-selection {
   position: relative;
   display: inline-block;
-  outline: 1px dashed color-mix(in oklab, var(--foreground) 34%, transparent);
+  outline: 1px dashed color-mix(in oklab, #e0ca3c 78%, transparent);
   outline-offset: 0.12em;
 }
 
@@ -348,7 +360,7 @@
 }
 
 .dark .nl-hero-title .nl-selection::after {
-  color: #10231d;
+  color: #000000;
 }
 
 .nl-hero-sub {
@@ -508,20 +520,20 @@
   border: 1px solid var(--nl-hair);
   border-radius: 14px;
   background: var(--card);
-  box-shadow: 0 34px 80px -48px rgb(35 34 32 / 0.55), 0 2px 8px -4px rgb(35 34 32 / 0.18);
+  box-shadow: 0 34px 80px -48px rgb(0 0 0 / 0.55), 0 2px 8px -4px rgb(0 0 0 / 0.18);
 }
 
 .dark .nl-window {
-  border-color: rgb(232 229 223 / 0.2);
-  background: #262523;
-  box-shadow: 0 0 0 1px rgb(232 229 223 / 0.04), 0 34px 80px -40px rgb(0 0 0 / 0.75), 0 2px 8px -4px rgb(0 0 0 / 0.5);
+  border-color: rgb(224 202 60 / 0.22);
+  background: #061009;
+  box-shadow: 0 0 0 1px rgb(224 202 60 / 0.06), 0 34px 80px -40px rgb(0 0 0 / 0.75), 0 2px 8px -4px rgb(0 0 0 / 0.5);
 }
 
 .dark .nl-mini-card,
 .dark .nl-palette,
 .dark .nl-graph-card,
 .dark .nl-file-card {
-  border-color: rgb(232 229 223 / 0.18);
+  border-color: rgb(224 202 60 / 0.2);
 }
 
 .nl-window-bar {
@@ -585,7 +597,7 @@
   border: 1px solid var(--nl-hair);
   border-radius: 12px;
   background: color-mix(in oklab, var(--card) 94%, transparent);
-  box-shadow: 0 26px 60px -40px rgb(35 34 32 / 0.5);
+  box-shadow: 0 26px 60px -40px rgb(0 0 0 / 0.5);
   backdrop-filter: blur(9px);
 }
 
@@ -684,7 +696,7 @@
   border: 1px solid var(--nl-hair);
   border-radius: 12px;
   background: color-mix(in oklab, var(--card) 95%, transparent);
-  box-shadow: 0 30px 70px -42px rgb(35 34 32 / 0.55);
+  box-shadow: 0 30px 70px -42px rgb(0 0 0 / 0.55);
   backdrop-filter: blur(10px);
 }
 
@@ -764,7 +776,7 @@
   border-radius: 999px;
   background: color-mix(in oklab, var(--card) 94%, transparent);
   padding: 0.5rem 0.7rem;
-  box-shadow: 0 18px 44px -30px rgb(35 34 32 / 0.45);
+  box-shadow: 0 18px 44px -30px rgb(0 0 0 / 0.45);
   backdrop-filter: blur(10px);
 }
 
@@ -797,7 +809,7 @@
   border: 1px solid var(--nl-hair);
   border-radius: 12px;
   background: color-mix(in oklab, var(--card) 94%, transparent);
-  box-shadow: 0 24px 56px -38px rgb(35 34 32 / 0.5);
+  box-shadow: 0 24px 56px -38px rgb(0 0 0 / 0.5);
   backdrop-filter: blur(9px);
 }
 
@@ -829,7 +841,7 @@
   display: inline-flex;
   flex-direction: column;
   align-items: flex-start;
-  filter: drop-shadow(0 3px 6px rgb(35 34 32 / 0.14));
+  filter: drop-shadow(0 3px 6px rgb(0 0 0 / 0.14));
 }
 
 .nl-hero-cursor svg {
@@ -850,13 +862,13 @@
   white-space: nowrap;
 }
 
-.nl-hero-cursor--moss span {
-  background: var(--success);
-  color: #fff;
+.nl-hero-cursor--accent span {
+  background: #e0ca3c;
+  color: #000f08;
 }
 
-.dark .nl-hero-cursor--moss span {
-  color: #10231d;
+.dark .nl-hero-cursor--accent span {
+  color: #000000;
 }
 
 .nl-mobile-preview {
@@ -876,11 +888,11 @@
    desktop chrome and shadow are scaled down to stay proportional. */
 .nl-mobile-preview-window {
   border-radius: 11px;
-  box-shadow: 0 20px 44px -34px rgb(35 34 32 / 0.5), 0 1px 5px -3px rgb(35 34 32 / 0.14);
+  box-shadow: 0 20px 44px -34px rgb(0 0 0 / 0.5), 0 1px 5px -3px rgb(0 0 0 / 0.14);
 }
 
 .dark .nl-mobile-preview-window {
-  border-color: rgb(232 229 223 / 0.18);
+  border-color: rgb(207 200 182 / 0.18);
   box-shadow: 0 20px 44px -30px rgb(0 0 0 / 0.7), 0 1px 5px -3px rgb(0 0 0 / 0.45);
 }
 
@@ -968,7 +980,7 @@
 
 .nl-cap:hover {
   transform: translateY(-6px);
-  box-shadow: 0 30px 60px -46px rgb(35 34 32 / 0.55);
+  box-shadow: 0 30px 60px -46px rgb(0 0 0 / 0.55);
 }
 
 .nl-cap--ink {
@@ -978,14 +990,14 @@
 }
 
 .dark .nl-cap--ink {
-  border-color: rgb(232 229 223 / 0.14);
+  border-color: rgb(207 200 182 / 0.14);
 }
 
 .nl-cap--ink::before {
   content: "";
   position: absolute;
   inset: 0;
-  background-image: radial-gradient(circle at 1px 1px, rgb(247 244 238 / 0.15) 1px, transparent 0);
+  background-image: radial-gradient(circle at 1px 1px, rgb(247 244 233 / 0.15) 1px, transparent 0);
   background-size: 10px 10px;
   -webkit-mask-image: linear-gradient(to bottom, #000 0%, transparent 78%);
   mask-image: linear-gradient(to bottom, #000 0%, transparent 78%);
@@ -1035,8 +1047,8 @@
 }
 
 .nl-cap--ink .nl-cap-icon {
-  border-color: rgb(247 244 238 / 0.18);
-  color: #9ad3bd;
+  border-color: rgb(224 202 60 / 0.28);
+  color: #e0ca3c;
 }
 
 .nl-cap-title {
@@ -1062,12 +1074,12 @@
 }
 
 .nl-cap--ink .nl-cap-copy {
-  color: rgb(247 244 238 / 0.64);
+  color: rgb(224 202 60 / 0.88);
 }
 
 .nl-cap--ink .nl-note-link {
-  border-bottom-color: rgb(154 211 189 / 0.4);
-  color: #9ad3bd;
+  border-bottom-color: rgb(224 202 60 / 0.45);
+  color: #e0ca3c;
 }
 
 .nl-cap-visual {
@@ -1126,8 +1138,8 @@
 }
 
 .nl-cap--ink .nl-mock {
-  border-color: rgb(247 244 238 / 0.14);
-  background: rgb(247 244 238 / 0.055);
+  border-color: rgb(247 244 233 / 0.14);
+  background: rgb(247 244 233 / 0.055);
 }
 
 .nl-mock + .nl-mock {
@@ -1142,7 +1154,7 @@
 }
 
 .nl-cap--ink .nl-mock-line {
-  background: rgb(247 244 238 / 0.14);
+  background: rgb(247 244 233 / 0.14);
 }
 
 .nl-mock-line + .nl-mock-line {
@@ -1218,7 +1230,7 @@
   color: color-mix(in oklab, currentColor 88%, transparent);
 }
 
-.nl-tree .is-moss {
+.nl-tree .is-accent {
   color: var(--success);
 }
 
@@ -1244,7 +1256,7 @@
   content: "";
   position: absolute;
   inset: 0;
-  background-image: radial-gradient(circle at 1px 1px, rgb(247 244 238 / 0.09) 1px, transparent 0);
+  background-image: radial-gradient(circle at 1px 1px, rgb(247 244 233 / 0.09) 1px, transparent 0);
   background-size: 12px 12px;
   -webkit-mask-image: radial-gradient(ellipse 60% 60% at 78% 42%, #000, transparent 76%);
   mask-image: radial-gradient(ellipse 60% 60% at 78% 42%, #000, transparent 76%);
@@ -1276,13 +1288,13 @@
 }
 
 .nl-process-title .nl-selection {
-  outline-color: rgb(247 244 238 / 0.32);
+  outline-color: rgb(247 244 233 / 0.32);
 }
 
 .nl-process-title .nl-handle {
-  border-color: rgb(247 244 238 / 0.32);
+  border-color: rgb(247 244 233 / 0.32);
   background: var(--nl-inv-bg);
-  box-shadow: 0 0 0 1px rgb(35 34 32 / 0.6);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.6);
 }
 
 .nl-process-sub {
@@ -1329,7 +1341,7 @@
 }
 
 .nl-step-hit:focus-visible {
-  outline: 2px solid #9ad3bd;
+  outline: 2px solid #e0ca3c;
   outline-offset: 2px;
 }
 
@@ -1357,7 +1369,7 @@
   block-size: 1.65rem;
   border-radius: 999px;
   border: 1px solid var(--nl-inv-line);
-  color: #9ad3bd;
+  color: #e0ca3c;
 }
 
 .nl-step h3 {
@@ -1367,7 +1379,7 @@
   line-height: 1.04;
   font-weight: 600;
   letter-spacing: -0.04em;
-  color: rgb(247 244 238 / 0.7);
+  color: rgb(247 244 233 / 0.72);
   transition: color 300ms ease;
 }
 
@@ -1377,12 +1389,12 @@
 }
 
 .nl-step.is-active .nl-step-num {
-  color: #9ad3bd;
+  color: #e0ca3c;
 }
 
 .nl-step.is-active .nl-step-icon {
-  border-color: rgb(154 211 189 / 0.5);
-  background: rgb(154 211 189 / 0.1);
+  border-color: rgb(224 202 60 / 0.55);
+  background: rgb(224 202 60 / 0.12);
 }
 
 .nl-step p {
@@ -1402,7 +1414,7 @@
   font-family: var(--font-mono);
   font-size: 0.52rem;
   letter-spacing: 0.02em;
-  color: #9ad3bd;
+  color: #5a625b;
 }
 
 .nl-step-media {
@@ -1418,9 +1430,9 @@
 .nl-device {
   position: relative;
   overflow: hidden;
-  border: 1px solid rgb(247 244 238 / 0.14);
+  border: 1px solid rgb(224 202 60 / 0.2);
   border-radius: 16px;
-  background: #171614;
+  background: #000000;
   box-shadow: 0 40px 90px -46px rgb(0 0 0 / 0.8);
 }
 
@@ -1428,12 +1440,12 @@
   display: flex;
   align-items: center;
   gap: 0.4rem;
-  border-bottom: 1px solid rgb(247 244 238 / 0.1);
+  border-bottom: 1px solid rgb(224 202 60 / 0.14);
   padding: 0.62rem 0.75rem;
 }
 
 .nl-device-bar .nl-window-dots i {
-  background: rgb(247 244 238 / 0.22);
+  background: rgb(224 202 60 / 0.3);
 }
 
 .nl-device-bar span {
@@ -1447,7 +1459,7 @@
 .nl-device-screen {
   position: relative;
   aspect-ratio: 16 / 10;
-  background: #141312;
+  background: #000000;
 }
 
 .nl-device-img {
@@ -1475,7 +1487,7 @@
   overflow: hidden;
   border: 1px solid var(--nl-inv-line);
   border-radius: 10px;
-  background: #171614;
+  background: #000000;
   box-shadow: 0 24px 48px -36px rgb(0 0 0 / 0.7);
 }
 
@@ -1500,7 +1512,7 @@
   font-size: 0.54rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #9ad3bd;
+  color: #e0ca3c;
 }
 
 /* -------------------------------------------------------------------------
@@ -1638,8 +1650,8 @@
 }
 
 .nl-rail-card--ink .nl-rail-icon {
-  border-color: rgb(247 244 238 / 0.16);
-  color: #9ad3bd;
+  border-color: rgb(224 202 60 / 0.25);
+  color: #e0ca3c;
 }
 
 .nl-rail-title {
@@ -1660,7 +1672,7 @@
 }
 
 .nl-rail-card--ink .nl-rail-copy {
-  color: rgb(247 244 238 / 0.62);
+  color: rgb(247 244 233 / 0.62);
 }
 
 .nl-rail-visual {
@@ -1674,8 +1686,8 @@
 }
 
 .nl-rail-card--ink .nl-rail-visual .nl-mock {
-  border-color: rgb(247 244 238 / 0.14);
-  background: rgb(247 244 238 / 0.06);
+  border-color: rgb(247 244 233 / 0.14);
+  background: rgb(247 244 233 / 0.06);
 }
 
 .nl-view-chips {
@@ -1729,7 +1741,7 @@
 }
 
 .dark .nl-check-box.is-done {
-  color: #10231d;
+  color: #000000;
 }
 
 .nl-rail-hint {
@@ -1906,7 +1918,7 @@
   font-weight: 500;
 }
 
-.nl-vault-body .is-moss {
+.nl-vault-body .is-accent {
   color: var(--success);
 }
 
@@ -1926,7 +1938,7 @@
   border-radius: 10px;
   background: color-mix(in oklab, var(--card) 95%, transparent);
   padding: 0.6rem 0.7rem;
-  box-shadow: 0 20px 46px -34px rgb(35 34 32 / 0.45);
+  box-shadow: 0 20px 46px -34px rgb(0 0 0 / 0.45);
   backdrop-filter: blur(8px);
 }
 
@@ -1997,19 +2009,19 @@
 .nl-footer {
   position: relative;
   overflow: clip;
-  background: #1b1a18;
-  color: #f6f3ec;
+  background: #000000;
+  color: #f7f4e9;
 }
 
 .dark .nl-footer {
-  background: #0f0e0d;
+  background: #000000;
 }
 
 .nl-footer::before {
   content: "";
   position: absolute;
   inset: 0;
-  background: radial-gradient(680px circle at 18% 12%, rgb(47 125 99 / 0.22), transparent 62%);
+  background: radial-gradient(680px circle at 18% 12%, rgb(224 202 60 / 0.1), transparent 62%);
   pointer-events: none;
 }
 
@@ -2017,7 +2029,7 @@
   content: "";
   position: absolute;
   inset: 0;
-  background-image: linear-gradient(to right, rgb(246 243 236 / 0.04) 1px, transparent 1px), linear-gradient(to bottom, rgb(246 243 236 / 0.04) 1px, transparent 1px);
+  background-image: linear-gradient(to right, rgb(224 202 60 / 0.06) 1px, transparent 1px), linear-gradient(to bottom, rgb(224 202 60 / 0.06) 1px, transparent 1px);
   background-size: 72px 72px;
   -webkit-mask-image: radial-gradient(ellipse 70% 70% at 50% 40%, #000, transparent 82%);
   mask-image: radial-gradient(ellipse 70% 70% at 50% 40%, #000, transparent 82%);
@@ -2038,7 +2050,7 @@
   grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr);
   gap: clamp(2.5rem, 6vw, 6rem);
   padding-bottom: clamp(3rem, 6vw, 5rem);
-  border-bottom: 1px solid rgb(246 243 236 / 0.14);
+  border-bottom: 1px solid rgb(224 202 60 / 0.2);
 }
 
 .nl-footer-kicker {
@@ -2047,7 +2059,7 @@
   font-size: 0.62rem;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #b9b3a7;
+  color: #e0ca3c;
 }
 
 .nl-footer-title {
@@ -2066,7 +2078,7 @@
   max-width: 43ch;
   font-size: 0.98rem;
   line-height: 1.75;
-  color: #c9c3b7;
+  color: #5a625b;
 }
 
 .nl-footer-actions {
@@ -2081,27 +2093,27 @@
   height: 3rem;
   border-radius: 999px;
   padding-inline: 1.35rem;
-  background: #f6f3ec;
-  color: #1b1a18;
+  background: #e0ca3c;
+  color: #000000;
   font-size: 0.87rem;
 }
 
 .nl-footer-action:hover {
-  background: #fff;
+  background: #f3dd63;
 }
 
 .nl-footer-ghost {
   height: 3rem;
   border-radius: 999px;
-  border-color: rgb(246 243 236 / 0.24);
+  border-color: rgb(224 202 60 / 0.34);
   background: transparent;
-  color: #f6f3ec;
+  color: #f7f4e9;
   padding-inline: 1.1rem;
   font-size: 0.87rem;
 }
 
 .nl-footer-ghost:hover {
-  background: rgb(246 243 236 / 0.08);
+  background: rgb(224 202 60 / 0.12);
   color: #fff;
 }
 
@@ -2117,7 +2129,7 @@
   font-size: 0.72rem;
   font-weight: 600;
   letter-spacing: 0.04em;
-  color: #d7d2c7;
+  color: #f7f4e9;
 }
 
 .nl-footer-nav a {
@@ -2128,17 +2140,17 @@
   gap: 0.28rem;
   border-radius: 4px;
   font-size: 0.84rem;
-  color: #bdb7ab;
+  color: #e0ca3c;
   text-decoration: none;
   transition: color 180ms ease;
 }
 
 .nl-footer-nav a:hover {
-  color: #fff;
+  color: #f3dd63;
 }
 
 .nl-footer-nav a:focus-visible {
-  outline: 2px solid #f6f3ec;
+  outline: 2px solid #e0ca3c;
   outline-offset: 3px;
 }
 
@@ -2147,14 +2159,17 @@
   max-width: 20ch;
   font-size: 0.76rem;
   line-height: 1.6;
-  color: #9f998e;
+  color: #e0ca3c;
 }
 
 .nl-footer-sunrise {
   position: relative;
   width: 100%;
-  height: clamp(10rem, 32vw, 36rem);
+  /* Show roughly three quarters of the wordmark; the bottom quarter sinks
+     below the footer edge, which also trims the glow footprint. */
+  height: clamp(8rem, 25vw, 28rem);
   margin-top: clamp(1.2rem, 4vw, 3rem);
+  overflow: hidden;
   container-type: inline-size;
 }
 
@@ -2166,16 +2181,13 @@
   left: -24%;
   height: 112%;
   background: radial-gradient(
-    ellipse 74% 104% at 50% 100%,
-    #4f9b7d 0%,
-    #2f7d63 18%,
-    #2a715a 36%,
-    #1f5645 56%,
-    rgb(24 68 53 / 0.56) 74%,
-    transparent 92%
+    ellipse 62% 88% at 50% 100%,
+    rgb(19 111 99 / 0.34) 0%,
+    rgb(19 111 99 / 0.14) 48%,
+    transparent 78%
   );
   mix-blend-mode: screen;
-  opacity: 0.82;
+  opacity: 0.55;
   transform: scale(1);
   transform-origin: 50% 84%;
   transition: transform 1500ms cubic-bezier(0.16, 1, 0.3, 1), opacity 1200ms ease;
@@ -2185,9 +2197,9 @@
 .nl-footer-glow::after {
   content: "";
   position: absolute;
-  inset: 32% 35%;
-  background: radial-gradient(closest-side, rgb(247 244 238 / 0.4), transparent 72%);
-  opacity: 0.55;
+  inset: 40% 44%;
+  background: radial-gradient(closest-side, rgb(19 111 99 / 0.14), transparent 74%);
+  opacity: 0.35;
   pointer-events: none;
 }
 
@@ -2197,7 +2209,7 @@
 }
 
 .nl-footer-sunrise.is-awake .nl-footer-glow {
-  opacity: 0.96;
+  opacity: 0.68;
   transform: scale(1);
 }
 
@@ -2208,7 +2220,7 @@
 .nl-footer-word {
   position: absolute;
   z-index: 1;
-  bottom: -0.075em;
+  bottom: -0.2em;
   left: 50%;
   display: flex;
   justify-content: center;
@@ -2228,8 +2240,8 @@
   display: inline-block;
   padding-top: 0.06em;
   background: none;
-  color: #f6f3ec;
-  -webkit-text-fill-color: #f6f3ec;
+  color: #f7f4e9;
+  -webkit-text-fill-color: #f7f4e9;
   transform: translateY(0);
   transition: transform 1000ms cubic-bezier(0.16, 1, 0.3, 1) calc(80ms + var(--i, 0) * 70ms);
   will-change: transform;
@@ -2249,10 +2261,10 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.8rem;
-  border-top: 1px solid rgb(246 243 236 / 0.14);
+  border-top: 1px solid rgb(224 202 60 / 0.2);
   padding-top: 1rem;
   font-size: 0.7rem;
-  color: #9f998e;
+  color: #e0ca3c;
 }
 
 .nl-footer-bottom span {
@@ -2362,6 +2374,7 @@
 }
 
 @media (max-width: 1023px) {
+  .nl-nav-inner { grid-template-columns: minmax(0, 1fr) auto; }
   .nl-nav-links { display: none; }
   .nl-hero { min-height: auto; padding-block: clamp(3.5rem, 10vw, 5.5rem); }
   .nl-hero-floats { display: none; }
@@ -2548,8 +2561,8 @@
 
   .nl-footer-word span {
     background: none;
-    color: #1b1a18;
-    -webkit-text-fill-color: #1b1a18;
+    color: #000000;
+    -webkit-text-fill-color: #000000;
   }
 
   .nl-footer-glow {

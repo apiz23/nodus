@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AUTOSAVE_DELAY_MS, scheduleAutosave } from '../ui/src/scheduleAutosave.js';
+import { AUTOSAVE_DELAY_MS, scheduleAutosave, shouldPauseAutosave } from '../ui/src/scheduleAutosave.js';
 
 describe('scheduleAutosave', () => {
   afterEach(() => vi.useRealTimers());
@@ -23,5 +23,11 @@ describe('scheduleAutosave', () => {
     cancel();
     vi.advanceTimersByTime(AUTOSAVE_DELAY_MS);
     expect(save).not.toHaveBeenCalled();
+  });
+
+  it('pauses autosave in Supabase Online mode and keeps it active locally', () => {
+    expect(shouldPauseAutosave('connected')).toBe(true);
+    expect(shouldPauseAutosave('not-connected')).toBe(false);
+    expect(shouldPauseAutosave(undefined)).toBe(false);
   });
 });

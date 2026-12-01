@@ -10,6 +10,7 @@ import {
   type DatabaseDefinition,
 } from '../database/schema.js';
 import { DATABASE_VIEW_FORMAT, DATABASE_VIEW_VERSION, diagnoseDatabaseView, parseDatabaseView, validateViewReferences } from '../database/database-view.js';
+import { nextAutoIdValue } from '../database/auto-id.js';
 import { inferFormulaPropertyTypes } from '../database/formula-engine.js';
 import { matchesAutomation, parseAutomation, sortAutomations, validateAutomationReferences, type AutomationExecution, type DatabaseAutomation, type DatabaseAutomationEvent } from '../database/automations.js';
 import { createNote, type Note } from '../domain/note.js';
@@ -19,16 +20,33 @@ import { normalizeTagList, type TagOperation } from '../domain/tags.js';
 import { projectPropertyValues, type NotePropertyDefinition, type PropertyCatalog, type PropertyCatalogMutation, type PropertyOption } from '../properties/catalog.js';
 import { parseNote } from '../format/note-format.js';
 import { FileSystemVault, sha256Hex } from '../storage/fs/vault.js';
+import type { VaultStorageProvider } from '../storage/provider.js';
 import { isStorageError } from '../storage/errors.js';
 import { isInsideRoot } from '../storage/fs/safe-path.js';
 import {
+  SUPABASE_BYOB_SETUP_SQL,
+  SupabaseStorageProvider,
+  appendToDailyNoteWithVault,
+  compileWeeklyDigestWithVault,
   createBackup,
+  deleteByobConfig,
+  ensureDailyNote,
   exportVault as exportPortableVault,
+  inspectByobLocalChanges,
+  inspectByobRemoteDiff,
   previewRestore,
+  readByobConfig,
+  readByobSyncState,
   restoreBackup,
+  saveByobConfig,
+  seedStarterWorkspace,
+  syncByobVault,
+  toPublicByobConfig,
   validateBackup,
   type BackupManifest,
   type BackupReport,
+  type ByobConflictResolution,
+  type ByobSyncMode,
   type ExportReport,
   type ImportReport,
   type RestorePreview,
@@ -47,6 +65,7 @@ import { candidateSuggestions, countIncomingTitleLinks, createLinkSuggester, nor
 import { chooseLinkTarget, rewriteWikiLink, sanitizeLinkDisplay } from '../links/link-edit.js';
 import { createSnapshotCache } from '../indexing/snapshot-cache.js';
 import { buildSearchIndex, normalizeSearch, searchIndex } from '../search/search-index.js';
+import { SqliteReadCache } from '../search/sqlite-cache.js';
 import { validateFilterLogic, validateNoteFilters, type NoteFilter } from '../search/note-filters.js';
 import { parseSearchQuery, SearchSyntaxError } from '../search/query.js';
 type BacklinkIndex = { markDirty(): void };
@@ -72,6 +91,7 @@ import type {
   UiVaultStatus,
   UiVaultBootstrap,
   UiVaultSetupState,
+  UiByobSyncStatusResponse,
   UiBacklinksResponse,
   UiRelationBacklinksResponse,
   UiTasksResponse,
@@ -87,8 +107,6 @@ import { databaseViewPath } from '../storage/fs/layout.js';
 import { projectNoteProperties } from '../database/note-properties.js';
 import { applyImport, createImportPreviewSnapshot, planImport } from '../storage/portable/import.js';
 import { ImportPreviewSessionStore, parseImportResourceDecisions, validateImportResourceDecisions } from '../storage/portable/preview-session.js';
-import { SyncClient } from '../sync/client.js';
-import type { ResolutionIntent } from '../sync/resolution-decisions.js';
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
@@ -106,6 +124,8 @@ export interface LocalApiOptions {
   defaultVaultPath?: string;
   /** Restore persisted selection and show onboarding when no vault is configured. */
   interactiveStartup?: boolean;
+  /** Seed starter workspace content into empty interactive vaults (default: same as interactiveStartup). */
+  autoSeedStarter?: boolean;
   /** Injectable per-user preference file path. */
   preferencesPath?: string;
   /** Enable lifecycle-owned watcher/reconciliation snapshots for hosted UI servers. */
@@ -114,6 +134,10 @@ export interface LocalApiOptions {
   now?: () => string;
   /** Injectable native folder picker for tests. */
   folderPicker?: () => Promise<string | null>;
+  /** Optional storage provider backing file reads/writes (defaults to LocalFsProvider). */
+  storageProvider?: VaultStorageProvider;
+  /** Injectable fetch implementation for BYOB Supabase sync tests. */
+  byobFetch?: typeof fetch;
 }
 
 export type NextFunction = (error?: unknown) => void;
@@ -158,29 +182,6 @@ export function createLocalApiMiddleware(
   let startupPromise: Promise<void> | undefined;
   let disposed = false;
   let disposalPromise: Promise<void> | undefined;
-  let syncClient: SyncClient | null = null;
-  let syncVaultPath: string | null = null;
-  let syncConnection: { vaultId: string; epoch: number } | null = null;
-  const closeSyncClient = () => {
-    syncClient?.close();
-    syncClient = null;
-    syncVaultPath = null;
-    syncConnection = null;
-  };
-  const localSyncClient = async (): Promise<SyncClient> => {
-    const vault = await getVault();
-    if (syncClient === null || syncVaultPath !== vault.root) {
-      closeSyncClient();
-      syncClient = new SyncClient({ vault, baseUrl: 'http://127.0.0.1', token: '' });
-      syncVaultPath = vault.root;
-    }
-    return syncClient;
-  };
-  const currentSyncClient = async (): Promise<SyncClient> => {
-    const client = await localSyncClient();
-    if (syncConnection === null) throw new ApiError(409, 'SYNC_NOT_CONNECTED', 'Connect to a relay from Conflicts before using network actions.');
-    return client;
-  };
   type KnowledgeSnapshot = { notes: Note[]; hashes: Map<string, string>; catalog: PropertyCatalog; catalogIssue?: string };
   const loadKnowledgeSnapshot = async (vault: FileSystemVault): Promise<KnowledgeSnapshot> => {
     const stored = await vault.snapshotNotesWithHashes();
@@ -212,6 +213,24 @@ export function createLocalApiMiddleware(
       search: buildSearchIndex(snapshot.notes, snapshot.catalog, snapshot.catalogIssue, previousSearch),
     };
   };
+  const sqliteCaches = new Map<FileSystemVault, SqliteReadCache>();
+  const getSqliteCache = (vault: FileSystemVault): SqliteReadCache | undefined => {
+    let cache = sqliteCaches.get(vault);
+    if (!cache) {
+      try {
+        cache = SqliteReadCache.open(vault.root);
+        sqliteCaches.set(vault, cache);
+      } catch {
+        return undefined;
+      }
+    }
+    return cache;
+  };
+  const closeSqliteCaches = (): void => {
+    for (const cache of sqliteCaches.values()) cache.close();
+    sqliteCaches.clear();
+  };
+
   const indexes = new Map<FileSystemVault, ReturnType<typeof createSnapshotCache<KnowledgeSnapshot, KnowledgeIndex>>>();
   const indexFor = (vault: FileSystemVault) => {
     let index = indexes.get(vault);
@@ -220,6 +239,11 @@ export function createLocalApiMiddleware(
       index = createSnapshotCache(() => loadKnowledgeSnapshot(vault), (snapshot) => {
         const built: KnowledgeIndex = buildKnowledgeIndex(snapshot, previousSearch);
         previousSearch = built.search;
+        try {
+          getSqliteCache(vault)?.syncNotes(snapshot.notes, snapshot.hashes, built.links);
+        } catch {
+          // SQLite index is a derived cache; ignore cache errors so authoritative Markdown reads stay unaffected.
+        }
         return built;
       });
       indexes.set(vault, index);
@@ -262,6 +286,33 @@ export function createLocalApiMiddleware(
       markProjectionCachesDirty();
     }
   } };
+  const autoSeededRoots = new Set<string>();
+  const autoSeedInFlight = new Map<string, Promise<void>>();
+  const invalidateVaultCaches = (vault: FileSystemVault): void => {
+    vault.invalidateDatabaseRowsSnapshot();
+    indexes.get(vault)?.markDirty();
+    relationIndexes.get(vault)?.markDirty();
+    backlinkIndex.markDirty();
+  };
+  const maybeAutoSeedInteractive = async (vault: FileSystemVault): Promise<void> => {
+    const shouldAutoSeed = options.autoSeedStarter ?? (options.interactiveStartup === true);
+    if (!shouldAutoSeed) return;
+    if (autoSeededRoots.has(vault.root)) return;
+    let pending = autoSeedInFlight.get(vault.root);
+    if (!pending) {
+      pending = (async () => {
+        const result = await seedStarterWorkspace(vault.root);
+        if (result.seeded) {
+          invalidateVaultCaches(vault);
+        }
+        autoSeededRoots.add(vault.root);
+      })().finally(() => {
+        autoSeedInFlight.delete(vault.root);
+      });
+      autoSeedInFlight.set(vault.root, pending);
+    }
+    await pending;
+  };
 
   const ensureStartup = (): Promise<void> => {
     if (startupPromise !== undefined) return startupPromise;
@@ -360,7 +411,7 @@ export function createLocalApiMiddleware(
       throw new ApiError(400, 'INVALID_VAULT', 'The selected path is not a folder.');
     }
 
-    const nextVault = await FileSystemVault.open(selectedPath);
+    const nextVault = await FileSystemVault.open(selectedPath, options.storageProvider);
     if (disposed) { nextVault.dispose(); throw new ApiError(503, 'SERVER_SHUTTING_DOWN', 'The local API is shutting down.'); }
     let status: UiVaultStatus;
     try {
@@ -381,9 +432,10 @@ export function createLocalApiMiddleware(
     if (disposed) { nextVault.dispose(); throw new ApiError(503, 'SERVER_SHUTTING_DOWN', 'The local API is shutting down.'); }
     const previous = await vaultPromise?.catch(() => undefined);
     if (previous && previous !== nextVault) {
-      closeSyncClient();
       previous.dispose();
       ownedVaults.delete(previous);
+      sqliteCaches.get(previous)?.close();
+      sqliteCaches.delete(previous);
     }
     ownedVaults.add(nextVault);
     activeVaultPath = nextVault.root;
@@ -427,125 +479,6 @@ export function createLocalApiMiddleware(
 
     const method = req.method ?? 'GET';
     const path = url.pathname.replace(/\/+$/, '') || '/';
-
-    if (method === 'POST' && path === '/api/sync/connect') {
-      const body = await readJson(req);
-      if (typeof body.relayUrl !== 'string' || typeof body.pairingCode !== 'string' || body.pairingCode.length < 8 || body.pairingCode.length > 256) {
-        throw new ApiError(400, 'INVALID_INPUT', 'Enter a relay address and a valid one-time pairing code.');
-      }
-      let relay: URL;
-      try { relay = new URL(body.relayUrl); } catch { throw new ApiError(400, 'INVALID_INPUT', 'Enter a valid relay address.'); }
-      const localHttp = relay.protocol === 'http:' && ['localhost', '127.0.0.1', '::1'].includes(relay.hostname);
-      if ((!localHttp && relay.protocol !== 'https:') || relay.username || relay.password || relay.search || relay.hash || !['', '/'].includes(relay.pathname)) {
-        throw new ApiError(400, 'INVALID_INPUT', 'Use an HTTPS relay address (HTTP is allowed only for localhost) without credentials or a path.');
-      }
-      const vault = await getVault();
-      closeSyncClient();
-      let paired;
-      try { paired = await SyncClient.pair(relay.origin, body.pairingCode, 'Nodus workspace'); }
-      catch { throw new ApiError(502, 'SYNC_PAIR_FAILED', 'Pairing failed. Check the relay address and one-time code, then try again.'); }
-      const nextClient = new SyncClient({ vault, baseUrl: relay.origin, token: paired.token, deviceId: paired.deviceId });
-      try {
-        const identity = await nextClient.identity();
-        syncClient = nextClient;
-        syncVaultPath = vault.root;
-        syncConnection = identity;
-        return sendJson(res, 200, { connected: true, ...identity });
-      } catch (error) {
-        nextClient.close();
-        throw error;
-      }
-    }
-    if (method === 'POST' && path === '/api/sync/disconnect') {
-      closeSyncClient();
-      return sendJson(res, 200, { connected: false });
-    }
-    if (method === 'GET' && path === '/api/sync/connection') {
-      const currentVault = await getVault();
-      if (syncClient !== null && syncVaultPath !== currentVault.root) closeSyncClient();
-      return sendJson(res, 200, syncClient !== null && syncVaultPath === currentVault.root && syncConnection !== null
-        ? { connected: true, ...syncConnection } : { connected: false });
-    }
-    if (method === 'POST' && path === '/api/sync/pull') {
-      const client = await currentSyncClient();
-      await client.pull();
-      return sendJson(res, 200, { pulled: true });
-    }
-    if (path === '/api/sync/conflicts' && method === 'GET') {
-      return sendJson(res, 200, (await localSyncClient()).listConflicts());
-    }
-    const conflictRoute = /^\/api\/sync\/conflicts\/([A-Za-z0-9_-]+)(?:\/(history))?$/.exec(path);
-    if (conflictRoute && method === 'GET') {
-      const client = await localSyncClient();
-      const conflictId = conflictRoute[1]!;
-      if (conflictRoute[2] === 'history') {
-        const detail = client.getConflictDetails(conflictId);
-        if (detail === null) throw new ApiError(404, 'NOT_FOUND', 'Conflict was not found in this vault.');
-        const limitText = url.searchParams.get('limit');
-        const limit = limitText === null ? 50 : Number(limitText);
-        const after = url.searchParams.get('after') ?? undefined;
-        return sendJson(res, 200, client.listResolutionHistory({ vaultId: detail.vaultId, epoch: detail.epoch }, conflictId, limit, after));
-      }
-      const detail = await client.inspectConflict(conflictId);
-      if (detail === null) throw new ApiError(404, 'NOT_FOUND', 'Conflict was not found in this vault.');
-      return sendJson(res, 200, detail);
-    }
-    if (method === 'POST' && path === '/api/sync/resolutions/prepare') {
-      const client = await localSyncClient();
-      const body = await readJson(req);
-      const intent = body.intent as ResolutionIntent | undefined;
-      const reviewed = body.reviewed as { localHash?: unknown; remoteHash?: unknown; copyHash?: unknown } | undefined;
-      if (intent === undefined || reviewed === undefined || typeof reviewed.remoteHash !== 'string') throw new ApiError(400, 'INVALID_INPUT', 'Reviewed conflict evidence is required.');
-      try {
-        const detail = await client.inspectConflict(intent.conflictId);
-        if (detail === null) throw new Error('Conflict not found');
-        return sendJson(res, 200, await client.prepareReviewedResolutionDecision(
-          { vaultId: detail.summary.vaultId, epoch: detail.summary.epoch }, intent,
-          { localHash: reviewed.localHash as string | null, remoteHash: reviewed.remoteHash, copyHash: reviewed.copyHash as string | null },
-        ));
-      } catch (error) {
-        throw new ApiError(409, 'STALE_REVIEW', error instanceof Error ? error.message : 'Conflict evidence changed. Reload before deciding.');
-      }
-    }
-    if (method === 'POST' && path === '/api/sync/resolutions/merged-preview') {
-      const client = await localSyncClient();
-      const body = await readJson(req);
-      if (typeof body.conflictId !== 'string' || typeof body.draftContent !== 'string' || body.reviewed === null || typeof body.reviewed !== 'object') {
-        throw new ApiError(400, 'INVALID_INPUT', 'A conflict reference, merged content, and reviewed hashes are required.');
-      }
-      try {
-        return sendJson(res, 200, await client.previewMergedCopy(body.conflictId, body.draftContent,
-          body.reviewed as { localHash: string | null; remoteHash: string; copyHash: string | null }));
-      } catch (error) {
-        throw new ApiError(409, 'STALE_REVIEW', error instanceof Error ? error.message : 'Conflict evidence changed. Reload before preparing a merged copy.');
-      }
-    }
-    if (method === 'POST' && path === '/api/sync/resolutions/remote-preview') {
-      const client = await localSyncClient();
-      const body = await readJson(req);
-      if (typeof body.conflictId !== 'string' || body.reviewed === null || typeof body.reviewed !== 'object') {
-        throw new ApiError(400, 'INVALID_INPUT', 'A conflict reference and reviewed hashes are required.');
-      }
-      try {
-        return sendJson(res, 200, await client.previewRemoteResolution(body.conflictId,
-          body.reviewed as { localHash: string | null; remoteHash: string; copyHash: string | null }));
-      } catch (error) {
-        throw new ApiError(409, 'STALE_REVIEW', error instanceof Error ? error.message : 'Conflict evidence changed. Reload before preparing a resolution.');
-      }
-    }
-    const executeRoute = /^\/api\/sync\/resolutions\/([0-9a-f-]{36})\/execute$/.exec(path);
-    if (executeRoute && method === 'POST') {
-      const client = await currentSyncClient();
-      const decision = client.getResolutionDecisionFromId(executeRoute[1]!);
-      if (decision === null) throw new ApiError(404, 'NOT_FOUND', 'Resolution decision was not found.');
-      const scope = { vaultId: decision.vaultId, epoch: decision.epoch };
-      const result = decision.intent.action === 'keep-local'
-        ? await client.executeKeepLocalDecision(scope, decision.intent.decisionId)
-        : decision.intent.action === 'keep-remote'
-          ? await client.executeKeepRemoteDecision(scope, decision.intent.decisionId)
-          : await client.executeMergedCopyDecision(scope, decision.intent.decisionId);
-      return sendJson(res, 200, result);
-    }
 
     if (method === 'GET' && path === '/api/assets/image') {
       const imagePath = url.searchParams.get('path');
@@ -624,7 +557,214 @@ export function createLocalApiMiddleware(
     if (method === 'GET' && path === '/api/status') {
       await ensureStartup();
       if (setupState !== null) return sendJson(res, 200, setupState satisfies UiVaultBootstrap);
-      return sendJson(res, 200, await buildStatus(await getVault()) satisfies UiVaultBootstrap);
+      const vault = await getVault();
+      await maybeAutoSeedInteractive(vault);
+      return sendJson(res, 200, await buildStatus(vault) satisfies UiVaultBootstrap);
+    }
+
+    if (method === 'POST' && path === '/api/starter') {
+      const body = req.headers['content-type'] !== undefined ? await readJson(req) : {};
+      requireAllowedKeys(body, ['force', 'todayDate'], 'request');
+      if (body.force !== undefined && typeof body.force !== 'boolean') {
+        throw new ApiError(400, 'INVALID_INPUT', 'force must be a boolean.');
+      }
+      if (body.todayDate !== undefined && typeof body.todayDate !== 'string') {
+        throw new ApiError(400, 'INVALID_INPUT', 'todayDate must be a YYYY-MM-DD string.');
+      }
+      const vault = await getVault();
+      const result = await seedStarterWorkspace(vault.root, {
+        ...(body.force === undefined ? {} : { force: body.force }),
+        ...(body.todayDate === undefined ? {} : { todayDate: body.todayDate }),
+      });
+      invalidateVaultCaches(vault);
+      autoSeededRoots.add(vault.root);
+      return sendJson(res, 200, result);
+    }
+
+    if (method === 'POST' && path === '/api/daily/today') {
+      const vault = await getVault();
+      await maybeAutoSeedInteractive(vault);
+      const daily = await ensureDailyNote(vault.root);
+      if (daily.created) invalidateVaultCaches(vault);
+      const { note, hash } = await vault.readNoteWithHash(daily.noteId);
+      return sendJson(res, 200, { note: toUiNote(note, hash) });
+    }
+
+    if (method === 'POST' && path === '/api/daily/append') {
+      const body = await readJson(req);
+      requireAllowedKeys(body, ['text', 'todayDate', 'timeLabel'], 'request');
+      if (typeof body.text !== 'string' || body.text.trim() === '' || body.text.length > 5000) {
+        throw new ApiError(400, 'INVALID_INPUT', 'text must be a non-empty string up to 5000 characters.');
+      }
+      if (body.todayDate !== undefined && (typeof body.todayDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(body.todayDate))) {
+        throw new ApiError(400, 'INVALID_INPUT', 'todayDate must be a YYYY-MM-DD string.');
+      }
+      if (body.timeLabel !== undefined && (typeof body.timeLabel !== 'string' || body.timeLabel.length > 32)) {
+        throw new ApiError(400, 'INVALID_INPUT', 'timeLabel must be a string up to 32 characters.');
+      }
+      const vault = await getVault();
+      await maybeAutoSeedInteractive(vault);
+      const appended = await appendToDailyNoteWithVault(vault, body.text, {
+        ...(body.todayDate === undefined ? {} : { todayDate: body.todayDate }),
+        ...(body.timeLabel === undefined ? {} : { timeLabel: body.timeLabel }),
+        now: clock(),
+      });
+      invalidateVaultCaches(vault);
+      const { note, hash } = await vault.readNoteWithHash(appended.noteId);
+      return sendJson(res, 200, { note: toUiNote(note, hash) });
+    }
+
+    if (method === 'GET' && path === '/api/daily/digest') {
+      const dateParam = url.searchParams.get('date') ?? undefined;
+      const projectParam = url.searchParams.get('project') ?? undefined;
+      if (dateParam !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+        throw new ApiError(400, 'INVALID_INPUT', 'date must be a YYYY-MM-DD string.');
+      }
+      const vault = await getVault();
+      await maybeAutoSeedInteractive(vault);
+      try {
+        const digest = await compileWeeklyDigestWithVault(vault, {
+          ...(dateParam === undefined ? {} : { referenceDate: dateParam }),
+          ...(projectParam === undefined ? {} : { project: projectParam }),
+        });
+        return sendJson(res, 200, digest);
+      } catch (error) {
+        throw new ApiError(400, 'INVALID_INPUT', error instanceof Error ? error.message : 'Invalid digest request.');
+      }
+    }
+
+    if (method === 'GET' && path === '/api/sync/byob') {
+      const vault = await getVault();
+      const [config, state] = await Promise.all([
+        readByobConfig(vault.root).catch(() => null),
+        readByobSyncState(vault.root),
+      ]);
+      const pendingChanges = config !== null || Object.keys(state.files).length > 0
+        ? await inspectByobLocalChanges(vault.root, state).catch(() => undefined)
+        : undefined;
+      const payload: UiByobSyncStatusResponse = {
+        configured: config !== null && config.enabled,
+        config: toPublicByobConfig(config),
+        lastSyncAt: state.lastSyncAt,
+        trackedCount: Object.keys(state.files).length,
+        setupSql: SUPABASE_BYOB_SETUP_SQL,
+        ...(pendingChanges === undefined ? {} : { pendingChanges }),
+      };
+      return sendJson(res, 200, payload);
+    }
+
+    if (method === 'PUT' && path === '/api/sync/byob') {
+      const body = await readJson(req);
+      requireAllowedKeys(body, ['supabaseUrl', 'anonKey', 'workspaceId', 'enabled'], 'request');
+      if (body.supabaseUrl !== undefined && typeof body.supabaseUrl !== 'string') {
+        throw new ApiError(400, 'INVALID_INPUT', 'supabaseUrl must be a string.');
+      }
+      if (body.anonKey !== undefined && typeof body.anonKey !== 'string') {
+        throw new ApiError(400, 'INVALID_INPUT', 'anonKey must be a string.');
+      }
+      if (body.workspaceId !== undefined && typeof body.workspaceId !== 'string') {
+        throw new ApiError(400, 'INVALID_INPUT', 'workspaceId must be a string.');
+      }
+      if (body.enabled !== undefined && typeof body.enabled !== 'boolean') {
+        throw new ApiError(400, 'INVALID_INPUT', 'enabled must be a boolean.');
+      }
+      const vault = await getVault();
+      const saved = await saveByobConfig(vault.root, {
+        ...(body.supabaseUrl === undefined ? {} : { supabaseUrl: body.supabaseUrl }),
+        ...(body.anonKey === undefined ? {} : { anonKey: body.anonKey }),
+        ...(body.workspaceId === undefined ? {} : { workspaceId: body.workspaceId }),
+        ...(body.enabled === undefined ? {} : { enabled: body.enabled }),
+      });
+      const state = await readByobSyncState(vault.root);
+      const pendingChanges = await inspectByobLocalChanges(vault.root, state).catch(() => undefined);
+      return sendJson(res, 200, {
+        configured: saved.enabled,
+        config: toPublicByobConfig(saved),
+        lastSyncAt: state.lastSyncAt,
+        trackedCount: Object.keys(state.files).length,
+        setupSql: SUPABASE_BYOB_SETUP_SQL,
+        ...(pendingChanges === undefined ? {} : { pendingChanges }),
+      } satisfies UiByobSyncStatusResponse);
+    }
+
+    if (method === 'DELETE' && path === '/api/sync/byob') {
+      const vault = await getVault();
+      await deleteByobConfig(vault.root);
+      return sendJson(res, 200, { cleared: true });
+    }
+
+    if (method === 'POST' && path === '/api/sync/byob/test') {
+      const body = req.headers['content-type'] !== undefined ? await readJson(req) : {};
+      requireAllowedKeys(body, ['supabaseUrl', 'anonKey', 'workspaceId'], 'request');
+      const vault = await getVault();
+      const stored = await readByobConfig(vault.root).catch(() => null);
+      const supabaseUrl = typeof body.supabaseUrl === 'string' && body.supabaseUrl.trim() !== ''
+        ? body.supabaseUrl
+        : stored?.supabaseUrl;
+      const anonKey = typeof body.anonKey === 'string' && body.anonKey.trim() !== ''
+        ? body.anonKey
+        : stored?.anonKey;
+      const workspaceId = typeof body.workspaceId === 'string' && body.workspaceId.trim() !== ''
+        ? body.workspaceId
+        : (stored?.workspaceId ?? 'default');
+      if (!supabaseUrl || !anonKey) {
+        throw new ApiError(400, 'INVALID_INPUT', 'Provide supabaseUrl and anonKey (or save BYOB settings first).');
+      }
+      const provider = new SupabaseStorageProvider({
+        supabaseUrl,
+        anonKey,
+        workspaceId,
+        fetchImpl: options.byobFetch,
+      });
+      const check = await provider.testConnection();
+      return sendJson(res, 200, check);
+    }
+
+    if (method === 'POST' && path === '/api/sync/byob/sync') {
+      const body = req.headers['content-type'] !== undefined ? await readJson(req) : {};
+      requireAllowedKeys(body, ['mode', 'resolutions'], 'request');
+      let mode: ByobSyncMode = 'two-way';
+      if (body.mode !== undefined) {
+        if (body.mode !== 'two-way' && body.mode !== 'push' && body.mode !== 'pull') {
+          throw new ApiError(400, 'INVALID_INPUT', 'mode must be "two-way", "push", or "pull".');
+        }
+        mode = body.mode;
+      }
+      const resolutions: Record<string, ByobConflictResolution> = {};
+      if (body.resolutions !== undefined) {
+        if (body.resolutions === null || typeof body.resolutions !== 'object' || Array.isArray(body.resolutions)) {
+          throw new ApiError(400, 'INVALID_INPUT', 'resolutions must be an object.');
+        }
+        for (const [k, v] of Object.entries(body.resolutions)) {
+          if (v !== 'keep-local' && v !== 'keep-remote' && v !== 'skip') {
+            throw new ApiError(400, 'INVALID_INPUT', `Invalid conflict resolution "${String(v)}" for "${k}".`);
+          }
+          resolutions[k] = v;
+        }
+      }
+      const vault = await getVault();
+      const result = await syncByobVault(vault.root, {
+        mode,
+        resolutions,
+        fetchImpl: options.byobFetch,
+      });
+      if (result.pulled.length > 0 || result.deletedLocal.length > 0) {
+        invalidateVaultCaches(vault);
+      }
+      return sendJson(res, 200, result);
+    }
+
+    if (method === 'GET' && path === '/api/sync/byob/check') {
+      const vault = await getVault();
+      try {
+        const diff = await inspectByobRemoteDiff(vault.root, { fetchImpl: options.byobFetch });
+        return sendJson(res, 200, diff);
+      } catch (error) {
+        if (isStorageError(error) && error.code === 'INVALID_INPUT') {
+          throw new ApiError(409, 'SYNC_NOT_CONFIGURED', 'Enable Supabase Online mode before checking remote changes.');
+        }
+        throw new ApiError(502, 'SYNC_CHECK_FAILED', error instanceof Error ? error.message : 'Remote change check failed.');
+      }
     }
 
     if (method === 'GET' && path === '/api/preferences/getting-started') {
@@ -655,7 +795,9 @@ export function createLocalApiMiddleware(
     }
 
     if (method === 'GET' && path === '/api/notes') {
-      return sendJson(res, 200, { notes: await listNoteSummaries(await getVault()) });
+      const vault = await getVault();
+      await maybeAutoSeedInteractive(vault);
+      return sendJson(res, 200, { notes: await listNoteSummaries(vault) });
     }
 
     if (method === 'GET' && path === '/api/folders') {
@@ -1039,7 +1181,7 @@ export function createLocalApiMiddleware(
     if (notePropertiesMatch !== null) {
       const id = decodeURIComponent(notePropertiesMatch[1] ?? '');
       if (method === 'GET') {
-        return sendJson(res, 200, await readLocalNoteProperties(await getVault(), id));
+        return sendJson(res, 200, await readLocalNoteProperties(await getVault(), id, options.watchSnapshots === true));
       }
       if (method === 'PUT') {
         const body = await readJson(req);
@@ -1047,11 +1189,16 @@ export function createLocalApiMiddleware(
         const before = await readLocalNoteProperties(vault, id);
         const databaseId = requireUuid(body.databaseId, 'databaseId');
         const propertyId = requireUuid(body.propertyId, 'propertyId');
+        const hadMembership = before.rows.some((candidate) => candidate.databaseId === databaseId);
         const prior = before.rows.find((candidate) => candidate.databaseId === databaseId)?.values ?? {};
         const result = await setLocalNoteProperty(vault, id, body, clock);
-        const after = result.rows.find((candidate) => candidate.databaseId === databaseId)?.values ?? {};
-        await executeAutomationEvent(vault, { id: sha256Hex(`property-updated:${databaseId}:${id}:${propertyId}:${before.contentHash}:${result.contentHash}`), type: 'property-updated', databaseId, recordId: id, propertyId, before: prior, after }, clock, propertyId);
-        await executeAutomationEvent(vault, { id: sha256Hex(`condition-entered:${databaseId}:${id}:${propertyId}:${before.contentHash}:${result.contentHash}`), type: 'condition-entered', databaseId, recordId: id, propertyId, before: prior, after }, clock);
+        if (!hadMembership) {
+          await applyAutoIdDefaults(vault, databaseId, id, clock);
+        }
+        const refreshed = await readLocalNoteProperties(vault, id);
+        const after = refreshed.rows.find((candidate) => candidate.databaseId === databaseId)?.values ?? {};
+        await executeAutomationEvent(vault, { id: sha256Hex(`property-updated:${databaseId}:${id}:${propertyId}:${before.contentHash}:${refreshed.contentHash}`), type: 'property-updated', databaseId, recordId: id, propertyId, before: prior, after }, clock, propertyId);
+        await executeAutomationEvent(vault, { id: sha256Hex(`condition-entered:${databaseId}:${id}:${propertyId}:${before.contentHash}:${refreshed.contentHash}`), type: 'condition-entered', databaseId, recordId: id, propertyId, before: prior, after }, clock);
         backlinkIndex.markDirty();
         return sendJson(res, 200, await readLocalNoteProperties(vault, id));
       }
@@ -1173,6 +1320,15 @@ export function createLocalApiMiddleware(
         metadataIssueCount: snapshot.search.metadataIssues.length,
         ...(snapshot.search.catalogIssue === undefined ? {} : { catalogIssue: snapshot.search.catalogIssue }),
       });
+    }
+
+    if (method === 'GET' && path === '/api/search/fts') {
+      const vault = await getVault();
+      const query = url.searchParams.get('q') ?? '';
+      await indexFor(vault).get(url.searchParams.get('refresh') === 'true');
+      const cache = getSqliteCache(vault);
+      const hits = cache ? cache.searchFts(query, Number(url.searchParams.get('limit') ?? 50)) : [];
+      return sendJson(res, 200, { results: hits });
     }
 
     if (method === 'GET' && path === '/api/databases') {
@@ -1320,6 +1476,7 @@ export function createLocalApiMiddleware(
       try { result = await vault.setNoteProperty(noteId, { databaseId, membershipOnly: true, confirmCreate: true }, { expectedHash: requireHash(body.baseHash), now: clock() }); }
       catch (error) { throw toStaleApiError(error, 'adding database membership'); }
       if (!result.ok) throw new ApiError(422, 'STRUCTURED_DATA_INVALID', 'Membership was not changed.', 'issues' in result ? { structuredDataIssues: result.issues } : undefined);
+      await applyAutoIdDefaults(vault, databaseId, noteId, clock);
       const after = await readLocalNoteProperties(vault, noteId);
       const row = after.rows.find((candidate) => candidate.databaseId === databaseId);
       await executeAutomationEvent(vault, { id: sha256Hex(`record-created:${databaseId}:${noteId}:${after.contentHash}`), type: 'record-created', databaseId, recordId: noteId, before: {}, after: row?.values ?? {} }, clock);
@@ -1516,8 +1673,8 @@ export function createLocalApiMiddleware(
     disposalPromise = (async () => {
       await startupPromise?.catch(() => undefined);
       await vaultPromise?.catch(() => undefined);
-      closeSyncClient();
       for (const vault of ownedVaults) vault.dispose();
+      closeSqliteCaches();
       ownedVaults.clear();
       vaultPromise = undefined;
       indexes.clear();
@@ -1529,7 +1686,40 @@ export function createLocalApiMiddleware(
 }
 
 async function buildStatus(vault: FileSystemVault): Promise<UiVaultStatus> {
-  const health = await vault.checkHealth();
+  const [health, byobConfig, byobState] = await Promise.all([
+    vault.checkHealth(),
+    readByobConfig(vault.root).catch(() => null),
+    readByobSyncState(vault.root),
+  ]);
+  const trackedCount = Object.keys(byobState.files).length;
+  const pendingChanges = byobConfig !== null || trackedCount > 0
+    ? await inspectByobLocalChanges(vault.root, byobState).catch(() => undefined)
+    : undefined;
+  const sync: UiVaultStatus['sync'] = byobConfig && byobConfig.enabled
+    ? {
+      status: 'connected',
+      label: 'BYOB Supabase configured',
+      detail: byobState.lastSyncAt
+        ? `Configured for ${byobConfig.supabaseUrl} (workspace "${byobConfig.workspaceId}"). Last synced ${byobState.lastSyncAt}.`
+        : `Configured for ${byobConfig.supabaseUrl} (workspace "${byobConfig.workspaceId}"). Ready to sync.`,
+      lastSyncAt: byobState.lastSyncAt,
+      trackedCount,
+      ...(pendingChanges === undefined ? {} : { pendingChanges }),
+    }
+    : {
+      status: 'not-connected',
+      label: 'Not connected',
+      detail:
+        'Not connected to a relay. An experimental Phase 4 sync client exists but is not wired into the UI; this workspace is local only.',
+      ...(byobConfig !== null || trackedCount > 0
+        ? {
+          lastSyncAt: byobState.lastSyncAt,
+          trackedCount,
+          ...(pendingChanges === undefined ? {} : { pendingChanges }),
+        }
+        : {}),
+    };
+
   return {
     vault: {
       name: basename(vault.root),
@@ -1549,12 +1739,7 @@ async function buildStatus(vault: FileSystemVault): Promise<UiVaultStatus> {
         }),
       ),
     },
-    sync: {
-      status: 'not-connected',
-      label: 'Not connected',
-      detail:
-        'Not connected to a relay. An experimental Phase 4 sync client exists but is not wired into the UI; this workspace is local only.',
-    },
+    sync,
   };
 }
 
@@ -1583,16 +1768,60 @@ async function readLocalNote(vault: FileSystemVault, id: string): Promise<{ note
 async function readLocalNoteProperties(
   vault: FileSystemVault,
   id: string,
+  watchSnapshots = false,
 ): Promise<UiNotePropertiesResponse> {
-  const entries = await vault.snapshot();
-  const entry = entries.find((entry) => entry.kind === 'note' && entry.id === id);
-  if (!entry) throw new ApiError(404, 'NOT_FOUND', 'Note was not found.');
-  const schemas = new Map(entries.filter((entry) => entry.kind === 'database').map((entry) => [entry.id, parseDatabase(entry.text)]));
-  const notes = entries.filter((entry) => entry.kind === 'note').map((entry) => parseNote(entry.text, entry.path));
+  const snapshot = watchSnapshots ? await vault.databaseRowsSnapshotForQuery() : await vault.databaseRowsSnapshot();
+  const target = snapshot.notes.find(({ note }) => note.id === id);
+  if (!target) throw new ApiError(404, 'NOT_FOUND', 'Note was not found.');
+  const schemas = new Map(snapshot.databases.map(({ database }) => [database.id, database]));
+  const notes = snapshot.notes.map(({ note }) => note);
   const graph = projectRelations(notes, schemas);
-  return { noteId: id, path: entry.path, contentHash: sha256Hex(entry.rawBytes ?? Buffer.from(entry.text, 'utf8')),
-    rows: [...(graph.rows.get(id)?.values() ?? [])].map(({ noteId, path, databaseId, values }) => ({ noteId, path, databaseId, values })), issues: graph.diagnostics.filter((issue) => issue.noteId === id) };
+  return {
+    noteId: id,
+    path: target.note.path,
+    contentHash: target.hash,
+    rows: [...(graph.rows.get(id)?.values() ?? [])].map(({ noteId, path, databaseId, values }) => ({ noteId, path, databaseId, values })),
+    issues: graph.diagnostics.filter((issue) => issue.noteId === id),
+  };
+}
 
+async function applyAutoIdDefaults(
+  vault: FileSystemVault,
+  databaseId: string,
+  noteId: string,
+  clock: () => string,
+): Promise<void> {
+  let schema;
+  try {
+    schema = await vault.readDatabase(databaseId);
+  } catch {
+    return;
+  }
+  const autoProps = schema.properties.filter((prop) => prop.type === 'text' && prop.autoId !== undefined);
+  if (autoProps.length === 0) return;
+
+  const snapshot = await vault.databaseRowsSnapshot();
+  const notes = snapshot.notes.map((entry) => entry.note);
+  let currentRow = await readLocalNoteProperties(vault, noteId);
+
+  for (const prop of autoProps) {
+    const existingValues = currentRow.rows.find((row) => row.databaseId === databaseId)?.values ?? {};
+    const existing = existingValues[prop.id];
+    if (typeof existing === 'string' && existing.trim() !== '') continue;
+    const generated = nextAutoIdValue(notes, databaseId, prop);
+    if (!generated) continue;
+    const updated = await vault.setNoteProperty(
+      noteId,
+      { databaseId, propertyId: prop.id, value: generated, confirmCreate: true },
+      { expectedHash: currentRow.contentHash, now: clock() },
+    );
+    if (updated.ok) {
+      currentRow = await readLocalNoteProperties(vault, noteId);
+      const refreshedNote = await vault.readNote(noteId);
+      const idx = notes.findIndex((item) => item.id === noteId);
+      if (idx >= 0) notes[idx] = refreshedNote;
+    }
+  }
 }
 
 async function setLocalNoteProperty(
@@ -2718,14 +2947,14 @@ async function readBinary(req: IncomingMessage, limit: number): Promise<Buffer> 
   if (length !== undefined && (!/^\d+$/.test(length) || Number(length) > limit)) throw new ApiError(413, 'PAYLOAD_TOO_LARGE', 'Attachment exceeds the 10 MiB upload limit.');
   const chunks: Buffer[] = [];
   let size = 0;
-  let tooLarge = false;
   for await (const chunk of req) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += buffer.length;
-    if (size > limit) tooLarge = true;
-    else if (!tooLarge) chunks.push(buffer);
+    if (size > limit) {
+      throw new ApiError(413, 'PAYLOAD_TOO_LARGE', 'Attachment exceeds the 10 MiB upload limit.');
+    }
+    chunks.push(buffer);
   }
-  if (tooLarge) throw new ApiError(413, 'PAYLOAD_TOO_LARGE', 'Attachment exceeds the 10 MiB upload limit.');
   if (size === 0) throw new ApiError(400, 'INVALID_INPUT', 'Attachment is empty.');
   return Buffer.concat(chunks, size);
 }

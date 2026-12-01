@@ -8,14 +8,28 @@ import { RelationBacklinksPanel } from './RelationBacklinksPanel';
 import { RelatedNotesPanel } from './RelatedNotesPanel';
 
 /** Keep note context together without changing the underlying panel data or preferences. */
-export function ConnectionsSheet({ panels, noteId, title, revision, onOpenNote }: {
+export function ConnectionsSheet({
+  panels,
+  noteId,
+  title,
+  revision,
+  onOpenNote,
+  open: controlledOpen,
+  onOpenChange,
+  hideTrigger = false,
+}: {
   panels: WorkspacePreferences['panels'];
   noteId: string;
   title: string;
   revision: number;
   onOpenNote: (id: string) => void;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  hideTrigger?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = onOpenChange ?? setInternalOpen;
   const navigate = (id: string) => {
     setOpen(false);
     onOpenNote(id);
@@ -23,12 +37,14 @@ export function ConnectionsSheet({ panels, noteId, title, revision, onOpenNote }
 
   return (
     <Sheet open={open} onOpenChange={setOpen}>
-      <SheetTrigger asChild>
-        <Button type="button" variant="ghost" size="sm" aria-label="Open note connections">
-          <Network data-icon="inline-start" />
-          <span className="hidden sm:inline">Connections</span>
-        </Button>
-      </SheetTrigger>
+      {hideTrigger ? null : (
+        <SheetTrigger asChild>
+          <Button type="button" variant="ghost" size="sm" aria-label="Open note connections">
+            <Network data-icon="inline-start" />
+            <span className="hidden sm:inline">Connections</span>
+          </Button>
+        </SheetTrigger>
+      )}
       <SheetContent className="min-w-0 gap-0 sm:max-w-lg">
         <SheetHeader>
           <SheetTitle>Connections</SheetTitle>

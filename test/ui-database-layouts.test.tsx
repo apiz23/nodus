@@ -1,12 +1,21 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { GalleryView, ListView } from '../ui/src/DatabaseLayouts.js';
+import { GalleryView, KanbanView, ListView } from '../ui/src/DatabaseLayouts.js';
 import type { Property } from '../src/database/schema.js';
 import type { UiDatabaseRow } from '../src/ui-server/dto.js';
 
 const properties: Property[] = [{ id: 'summary', name: 'Summary', type: 'text' }];
-const row = { noteId: 'note-1', title: 'A very long record title', path: 'notes/a.md', values: { summary: 'Readable value' }, issues: [] } as UiDatabaseRow;
+const row: UiDatabaseRow = {
+  noteId: 'note-1',
+  databaseId: 'db-1',
+  title: 'A very long record title',
+  path: 'notes/a.md',
+  updatedAt: '2026-11-01T00:00:00Z',
+  contentHash: 'a'.repeat(64),
+  values: { summary: 'Readable value' },
+  issues: [],
+};
 
 describe('database list view', () => {
   it('renders title, visible formatted properties, and accessible open/edit actions', () => {
@@ -89,5 +98,29 @@ describe('database gallery view', () => {
     const markup = gallery([]);
     expect(markup).toContain('No records match this view.');
     expect(markup).not.toContain('role="listitem"');
+  });
+
+  it('renders Side peek triggers across List, Gallery, and Kanban layouts when onPeek is supplied', () => {
+    const statusProperty: Property = {
+      id: 'status',
+      name: 'Status',
+      type: 'select',
+      options: [{ id: 'todo', name: 'Todo' }],
+    };
+    const listMarkup = renderToStaticMarkup(createElement(ListView, {
+      rows: [row], visibleProperties: properties, disabled: false, onOpen: () => undefined,
+      onPeek: () => undefined, onEdit: () => undefined, formatValue: (_p, v) => String(v ?? '—'),
+    }));
+    const galleryMarkup = renderToStaticMarkup(createElement(GalleryView, {
+      rows: [row], visibleProperties: properties, disabled: false, onOpen: () => undefined,
+      onPeek: () => undefined, onEdit: () => undefined, formatValue: (_p, v) => String(v ?? '—'),
+    }));
+    const kanbanMarkup = renderToStaticMarkup(createElement(KanbanView, {
+      rows: [row], property: statusProperty, visibleProperties: properties, disabled: false,
+      onOpen: () => undefined, onPeek: () => undefined, onEdit: () => undefined, formatValue: (_p, v) => String(v ?? '—'),
+    }));
+    expect(listMarkup).toContain('aria-label="Side peek A very long record title"');
+    expect(galleryMarkup).toContain('aria-label="Side peek A very long record title"');
+    expect(kanbanMarkup).toContain('aria-label="Side peek A very long record title"');
   });
 });

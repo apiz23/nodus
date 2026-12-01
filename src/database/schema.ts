@@ -15,11 +15,17 @@ export interface SelectOption {
   name: string;
 }
 
+export interface AutoIdConfiguration {
+  prefix: string;
+  padLength?: number;
+}
+
 export interface Property {
   id: string;
   name: string;
   type: PropertyType;
   options?: SelectOption[];
+  autoId?: AutoIdConfiguration;
   relation?: RelationPropertyConfiguration;
   rollup?: { relationPropertyId: string; operation: RollupOperation; targetPropertyId?: string; condition?: { propertyId: string; value: string | number | boolean } };
   formula?: { expression: string; resultType?: FormulaType };
@@ -36,7 +42,7 @@ export interface DatabaseDefinition {
 }
 
 const ENVELOPE_KEYS = ['format', 'version', 'id', 'name', 'properties'];
-const PROPERTY_KEYS = ['id', 'name', 'type', 'options', 'relation', 'rollup', 'formula'];
+const PROPERTY_KEYS = ['id', 'name', 'type', 'options', 'autoId', 'relation', 'rollup', 'formula'];
 const OPTION_KEYS = ['id', 'name'];
 
 export function parseDatabase(json: string): DatabaseDefinition {
@@ -89,6 +95,7 @@ export function serializeDatabase(database: DatabaseDefinition): string {
       name: property.name,
       type: property.type,
       ...(property.options === undefined ? {} : { options: property.options }),
+      ...(property.autoId === undefined ? {} : { autoId: property.autoId }),
       ...(property.relation === undefined ? {} : { relation: property.relation }),
       ...(property.rollup === undefined ? {} : { rollup: property.rollup }),
       ...(property.formula === undefined ? {} : { formula: { expression: property.formula.expression } }),
@@ -115,6 +122,7 @@ function parseProperty(value: unknown, index: number, version: number): Property
   if (type !== 'relation' && value.relation !== undefined) throw invalidDatabase('relation configuration requires a relation property');
   if (type !== 'rollup' && value.rollup !== undefined) throw invalidDatabase('rollup configuration requires a rollup property');
   if (type !== 'formula' && value.formula !== undefined) throw invalidDatabase('formula configuration requires a formula property');
+  if (type !== 'text' && value.autoId !== undefined) throw invalidDatabase('autoId configuration requires a text property');
   if (type === 'formula') {
     if (value.options !== undefined || value.relation !== undefined || value.rollup !== undefined || !isPlainObject(value.formula)) throw invalidDatabase('Formula property requires formula configuration only');
     rejectUnknownKeys(value.formula, ['expression'], 'formula');
@@ -169,6 +177,26 @@ function parseProperty(value: unknown, index: number, version: number): Property
   }
 
   if (value.options !== undefined) throw invalidDatabase(`Property "${name}" of type ${type} cannot have options`);
+  if (type === 'text' && value.autoId !== undefined) {
+    if (!isPlainObject(value.autoId)) throw invalidDatabase('autoId configuration must be an object');
+    rejectUnknownKeys(value.autoId, ['prefix', 'padLength'], 'autoId');
+    if (typeof value.autoId.prefix !== 'string' || value.autoId.prefix.trim() === '' || value.autoId.prefix.length > 24) {
+      throw invalidDatabase('autoId.prefix must be a non-empty string up to 24 characters');
+    }
+    const padLength = value.autoId.padLength;
+    if (padLength !== undefined && (typeof padLength !== 'number' || !Number.isInteger(padLength) || padLength < 1 || padLength > 8)) {
+      throw invalidDatabase('autoId.padLength must be an integer from 1 to 8');
+    }
+    return {
+      id,
+      name,
+      type,
+      autoId: {
+        prefix: value.autoId.prefix,
+        ...(padLength === undefined ? {} : { padLength }),
+      },
+    };
+  }
   return { id, name, type };
 }
 

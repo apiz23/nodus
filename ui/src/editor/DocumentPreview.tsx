@@ -1,59 +1,75 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { ExternalLink } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { api } from '../api';
+import { usePdfBlobUrl } from './usePdfBlobUrl';
 
+/** Inline HTML/iframe preview for PDF attachments and extracted text preview for Word documents. */
 export function DocumentPreview({ path, name }: { path: string; name: string }) {
-  const word = name.endsWith('.docx');
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const [page, setPage] = useState(1);
-  const [pages, setPages] = useState(0);
+  const word = name.toLowerCase().endsWith('.docx');
   const [body, setBody] = useState<string | null>(null);
   const [error, setError] = useState(false);
+  const { blobUrl, loading: pdfLoading, error: pdfError } = usePdfBlobUrl(word ? null : path);
 
   useEffect(() => {
+    if (!word) return;
     let active = true;
-    let dispose: (() => void) | undefined;
     setError(false);
-    void (async () => {
-      if (word) {
-        const text = await api.docxPreview(path);
+    setBody(null);
+    void api.docxPreview(path)
+      .then((text) => {
         if (active) setBody(text);
-        return;
-      }
-      const [pdfjs, worker] = await Promise.all([
-        import('pdfjs-dist'),
-        import('pdfjs-dist/build/pdf.worker.min.mjs?url'),
-      ]);
-      if (!active) return;
-      pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
-      const task = pdfjs.getDocument({ url: api.attachmentUrl(path) });
-      dispose = () => { void task.destroy(); };
-      const pdf = await task.promise;
-      const sheet = await pdf.getPage(page);
-      if (!active || !canvas.current) return;
-      const viewport = sheet.getViewport({ scale: 1.4 });
-      canvas.current.width = Math.ceil(viewport.width);
-      canvas.current.height = Math.ceil(viewport.height);
-      await sheet.render({ canvas: canvas.current, viewport }).promise;
-      if (active) setPages(pdf.numPages);
-    })().catch(() => { if (active) setError(true); });
-    return () => { active = false; dispose?.(); };
-  }, [path, page, word]);
+      })
+      .catch(() => {
+        if (active) setError(true);
+      });
+    return () => { active = false; };
+  }, [path, word]);
 
-  if (word) return <div className="min-h-0 flex-1 overflow-auto rounded-md border p-4">
-    {error ? <p role="alert">Could not preview this Word document.</p> : body === null ? <p role="status">Loading document…</p> : <div className="whitespace-pre-wrap break-words">{body.trim() || 'This document contains no readable text.'}</div>}
-  </div>;
+  if (word) {
+    return (
+      <div className="min-h-0 flex-1 overflow-auto rounded-md border p-4">
+        {error ? (
+          <p role="alert">Could not preview this Word document.</p>
+        ) : body === null ? (
+          <p role="status">Loading document…</p>
+        ) : (
+          <div className="whitespace-pre-wrap break-words">
+            {body.trim() || 'This document contains no readable text.'}
+          </div>
+        )}
+      </div>
+    );
+  }
 
-  return <>
-    <div className="min-h-0 flex-1 overflow-auto rounded-md border bg-muted p-2">
-      {error && <p role="alert">Could not render this PDF.</p>}
-      {!error && pages === 0 && <p role="status">Loading PDF…</p>}
-      <canvas key={page} ref={canvas} aria-label={`PDF page ${page}`} className="mx-auto block h-auto max-w-full bg-white" hidden={error} />
+  const attachmentHref = api.attachmentUrl(path);
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
+      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+        <span>Embedded HTML PDF preview</span>
+        <Button asChild size="xs" variant="outline">
+          <a href={blobUrl ?? attachmentHref} target="_blank" rel="noopener noreferrer">
+            <ExternalLink data-icon="inline-start" />
+            Open PDF in new tab
+          </a>
+        </Button>
+      </div>
+      {pdfError !== null ? (
+        <div role="alert" className="rounded-md border p-4 text-sm text-destructive">
+          {pdfError}
+        </div>
+      ) : pdfLoading || blobUrl === null ? (
+        <div role="status" className="flex min-h-[28rem] flex-1 items-center justify-center rounded-md border bg-muted/20 text-sm text-muted-foreground">
+          Loading PDF preview…
+        </div>
+      ) : (
+        <iframe
+          key={path}
+          title={`Preview of ${name}`}
+          src={blobUrl}
+          className="min-h-[28rem] w-full flex-1 rounded-md border bg-background"
+        />
+      )}
     </div>
-    {pages > 1 && <div className="flex items-center justify-center gap-3">
-      <Button variant="outline" size="sm" disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</Button>
-      <span>Page {page} of {pages}</span>
-      <Button variant="outline" size="sm" disabled={page === pages} onClick={() => setPage(page + 1)}>Next</Button>
-    </div>}
-  </>;
+  );
 }

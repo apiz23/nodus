@@ -1,4 +1,4 @@
-/* Nodus graph surface — warm paper, ink edges, moss state. */
+/* Nodus graph surface — monochrome canvas, ink edges, grey state. */
 .nodus-graph-page {
   --graph-edge: color-mix(in oklab, var(--muted-foreground) 68%, transparent);
   --graph-node-stroke: color-mix(in oklab, var(--foreground) 52%, transparent);

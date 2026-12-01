@@ -1,0 +1,27 @@
+{
+  "format": "nodus-database-view",
+  "version": 3,
+  "id": "cccccccc-cccc-4ccc-8ccc-ccccccccccc4",
+  "databaseId": "33333333-3333-4333-8333-333333333333",
+  "name": "Test Case Gallery",
+  "type": "gallery",
+  "settings": {},
+  "sort": {
+    "propertyId": "d0000003-0000-4000-8000-000000000001",
+    "direction": "asc"
+  },
+  "sorts": [
+    {
+      "propertyId": "d0000003-0000-4000-8000-000000000001",
+      "direction": "asc"
+    }
+  ],
+  "filters": [],
+  "visiblePropertyIds": [
+    "d0000003-0000-4000-8000-000000000001",
+    "d0000003-0000-4000-8000-000000000002",
+    "d0000003-0000-4000-8000-000000000004",
+    "d0000003-0000-4000-8000-000000000006",
+    "d0000003-0000-4000-8000-000000000013"
+  ]
+}
