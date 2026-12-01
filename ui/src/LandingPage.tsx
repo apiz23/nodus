@@ -366,9 +366,9 @@ function MiniGraph() {
   );
 }
 
-function CursorChip({ label, moss = false }: { label: string; moss?: boolean }) {
+function CursorChip({ label, accent = false }: { label: string; accent?: boolean }) {
   return (
-    <span className={cn('nl-hero-cursor', moss && 'nl-hero-cursor--moss')} aria-hidden="true">
+    <span className={cn('nl-hero-cursor', accent && 'nl-hero-cursor--accent')} aria-hidden="true">
       <MousePointer2 />
       <span>{label}</span>
     </span>
@@ -429,7 +429,7 @@ function Hero({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> }) {
         <div className="nl-float nl-float--palette"><div className="nl-float-in"><div className="nl-float-bob"><CommandPalette /></div></div></div>
         <div className="nl-float nl-float--toast"><div className="nl-float-in"><div className="nl-float-bob"><SavedToast /></div></div></div>
         <div className="nl-float nl-float--graph"><div className="nl-float-in"><div className="nl-float-bob"><MiniGraph /></div></div></div>
-        <div className="nl-float nl-float--cursor"><div className="nl-float-in"><CursorChip label="writer" moss /></div></div>
+        <div className="nl-float nl-float--cursor"><div className="nl-float-in"><CursorChip label="writer" accent /></div></div>
       </div>
 
       <div className="nl-hero-content">
@@ -552,7 +552,7 @@ function Capabilities() {
                   <span>│   ├── research-index.md</span>
                   <span>│   └── product-brief.md</span>
                   <span>├── databases/</span>
-                  <span className="is-moss">│   └── reading-list.json</span>
+                  <span className="is-accent">│   └── reading-list.json</span>
                   <span>└── database-views/</span>
                 </div>
               </div>
@@ -836,7 +836,7 @@ function RailVisual({ kind }: { kind: RailCard['visual'] }) {
       <div className="nl-mock-title"><Archive className="size-3" aria-hidden="true" /> verified backup</div>
       <div className="nl-tree">
         <span><strong>nodus-backup.json</strong></span>
-        <span className="is-moss">✓ integrity verified</span>
+        <span className="is-accent">✓ integrity verified</span>
         <span>restore checked · portable</span>
       </div>
     </div>
@@ -964,14 +964,14 @@ function FilesSection() {
                 <div>│   ├── product-brief.md</div>
                 <div>│   └── reading-list.md</div>
                 <div>├── databases/</div>
-                <div className="is-moss">│   └── reading-list.json</div>
+                <div className="is-accent">│   └── reading-list.json</div>
                 <div>└── database-views/</div>
                 <div className="nl-vault-rule" />
                 <div>---</div>
-                <div><span className="is-moss">title</span>: Research index</div>
-                <div><span className="is-moss">id</span>: 7c9e4a2d-…</div>
+                <div><span className="is-accent">title</span>: Research index</div>
+                <div><span className="is-accent">id</span>: 7c9e4a2d-…</div>
                 <div>---</div>
-                <div>A map of <span className="is-moss">[[local-first]]</span> tools.</div>
+                <div>A map of <span className="is-accent">[[local-first]]</span> tools.</div>
               </div>
             </div>
 
@@ -987,7 +987,7 @@ function FilesSection() {
               <Archive className="size-4" />
               <span><strong>nodus-backup.json</strong><span>verified · 2026-11-16</span></span>
             </div>
-            <div className="nl-files-cursor" aria-hidden="true"><CursorChip label="owned by you" moss /></div>
+            <div className="nl-files-cursor" aria-hidden="true"><CursorChip label="owned by you" accent /></div>
           </div>
         </div>
       </div>
@@ -1045,13 +1045,13 @@ function LandingFooter() {
               A note, a project, a new way to organize your thinking. Start in Nodus and keep your files close.
             </p>
             <div className="nl-footer-actions">
-              <Button asChild className="nl-footer-action h-12 focus-visible:ring-background focus-visible:ring-offset-2 focus-visible:ring-offset-[#1c2b3d]">
+              <Button asChild className="nl-footer-action h-12 focus-visible:ring-background focus-visible:ring-offset-2 focus-visible:ring-offset-[#000000]">
                 <a href={WORKSPACE_PATH}>
                   Open your workspace
                   <ArrowRight data-icon="inline-end" aria-hidden="true" />
                 </a>
               </Button>
-              <Button asChild variant="outline" className="nl-footer-ghost h-12 focus-visible:ring-background focus-visible:ring-offset-2 focus-visible:ring-offset-[#1c2b3d]">
+              <Button asChild variant="outline" className="nl-footer-ghost h-12 focus-visible:ring-background focus-visible:ring-offset-2 focus-visible:ring-offset-[#000000]">
                 <a href={GITHUB_URL} target="_blank" rel="noreferrer">
                   <GithubMark data-icon="inline-start" />
                   Explore the repository

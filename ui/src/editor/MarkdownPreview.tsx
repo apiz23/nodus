@@ -7,6 +7,7 @@ import { parseWikiLinks, createLinkResolver, type LinkableNote } from '../../../
 import { headingText, uniqueHeadingId } from './documentOutline.js';
 import { NODUS_VIEW_FENCE_LANGUAGE, parseNodusViewDirective } from '../embeds/nodusView';
 import { NodusViewEmbed, NodusViewEmbedError } from '../embeds/EmbeddedDatabaseView';
+import { MermaidDiagram } from '../mermaid/MermaidDiagram';
 
 const IMAGE_TYPES = new Set(['.avif', '.gif', '.jpeg', '.jpg', '.png', '.webp']);
 
@@ -302,6 +303,9 @@ export function MarkdownPreview({ value, notePath, notes, onOpenNote, onActiveHe
           return parsed.ok
             ? <NodusViewEmbed key={key} spec={parsed.spec} onOpenNote={onOpenNote} vaultIdentity={vaultIdentity} notes={notes} />
             : <NodusViewEmbedError key={key} message={parsed.message} source={source} />;
+        }
+        if (language === 'mermaid') {
+          return <MermaidDiagram key={key} code={source} />;
         }
         return <FencedCode key={key} code={source} language={language} />;
       }

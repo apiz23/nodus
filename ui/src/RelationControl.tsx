@@ -16,7 +16,7 @@ function shortId(id: string): string {
   return id.slice(-8);
 }
 
-export function RelationControl({ property, value, options = [], references = [], label, onChange, inline = false, targetDatabaseName, targetAvailable = true, databaseId }: {
+export function RelationControl({ property, value, options = [], references = [], label, onChange, inline = false, targetDatabaseName, targetAvailable = true, databaseId, onCreate }: {
   property: Property;
   value: unknown;
   options?: RelationOption[];
@@ -28,6 +28,8 @@ export function RelationControl({ property, value, options = [], references = []
   targetAvailable?: boolean;
   /** Source database ID enables bounded server-side search of the target. */
   databaseId?: string;
+  /** Creates a target record from the typed query and returns its note ID. */
+  onCreate?: (title: string) => Promise<string | null>;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -36,6 +38,8 @@ export function RelationControl({ property, value, options = [], references = []
   const [remoteTruncated, setRemoteTruncated] = useState(false);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
   const ids: string[] = Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : typeof value === 'string' && value ? [value] : [];
   const multiple = property.relation?.cardinality === 'many';
   const selectedPages = Math.max(1, Math.ceil(ids.length / SELECTED_PAGE_SIZE));
@@ -82,6 +86,22 @@ export function RelationControl({ property, value, options = [], references = []
     onChange(multiple ? ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id] : ids.includes(id) ? null : id);
     if (!multiple) setOpen(false);
   };
+  const createRecord = async () => {
+    if (!onCreate || creating || query.trim() === '') return;
+    setCreating(true);
+    setCreateError(null);
+    try {
+      const createdId = await onCreate(query.trim());
+      if (createdId !== null) {
+        select(createdId);
+        setQuery('');
+      }
+    } catch (error) {
+      setCreateError(error instanceof Error ? error.message : 'Could not create the record.');
+    } finally {
+      setCreating(false);
+    }
+  };
   const command = <Command shouldFilter={false} label={label}>
     <CommandInput aria-label={label} value={query} onValueChange={setQuery} placeholder="Search title, path, alias, or tag" />
     <CommandList className="max-h-60">
@@ -98,9 +118,20 @@ export function RelationControl({ property, value, options = [], references = []
           </CommandItem>;
         })}
       </CommandGroup>
+      {onCreate && query.trim() !== '' && targetAvailable ? <CommandGroup heading="Create a new record">
+        <CommandItem
+          value="__create_record__"
+          aria-label={creating ? `Creating ${query.trim()}` : `Create new record ${query.trim()}`}
+          disabled={creating}
+          onSelect={() => { void createRecord(); }}
+        >
+          <span className="min-w-0 flex-1 truncate text-xs">{creating ? 'Creating…' : `Create “${query.trim()}”${multiple ? ' and link it' : ''}`}</span>
+        </CommandItem>
+      </CommandGroup> : null}
     </CommandList>
     {searching ? <p role="status" className="px-3 pb-2 text-xs text-muted-foreground">Searching the target database…</p> : null}
     {searchError ? <p role="alert" className="px-3 pb-2 text-xs text-destructive">{searchError}</p> : null}
+    {createError ? <p role="alert" className="px-3 pb-2 text-xs text-destructive">{createError}</p> : null}
     {truncated ? <p className="px-3 pb-2 text-xs text-muted-foreground" role="status">Showing the first {OPTION_RESULT_LIMIT} matches. Refine your search to see other records.</p> : null}
   </Command>;
 

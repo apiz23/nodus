@@ -10,6 +10,7 @@ import {
   type ViewUpdate,
 } from '@codemirror/view';
 import { liveTable } from './liveTable.js';
+import { liveBlocks } from './liveBlocks.js';
 import { taskList } from './taskList.js';
 import { wikiLinks } from './wikiLinks.js';
 
@@ -220,6 +221,7 @@ class LiveMarkdownPlugin {
 export interface LiveMarkdownOptions {
   notes?: readonly LinkableNote[];
   onOpenNote?: (id: string) => void;
+  vaultIdentity?: string;
 }
 
 export function liveMarkdown(options: LiveMarkdownOptions = {}): Extension {
@@ -229,6 +231,7 @@ export function liveMarkdown(options: LiveMarkdownOptions = {}): Extension {
     }),
     taskList(),
     liveTable(),
+    liveBlocks(options),
     EditorView.baseTheme({
       '.cm-hidden': { display: 'none' },
       '.cm-heading': { fontWeight: 600, lineHeight: 1.3, letterSpacing: '-0.015em' },

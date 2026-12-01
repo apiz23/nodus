@@ -520,7 +520,7 @@ export function Editor({
               id="note-title"
               type="text"
               className={cn(
-                'h-auto min-h-0 w-full truncate rounded-sm border-0 bg-transparent px-0 py-0 text-[34px] leading-[1.15] font-semibold tracking-[-0.025em] outline-none focus-visible:ring-1 focus-visible:ring-ring/70 sm:text-[40px] md:text-[40px]',
+                'h-auto min-h-0 w-full truncate rounded-sm border-0 bg-transparent px-0 py-0 text-[34px] leading-[1.15] font-semibold tracking-[-0.025em] outline-none focus-visible:ring-1 focus-visible:ring-ring/70 dark:bg-transparent sm:text-[40px] md:text-[40px]',
                 titleFocused
                   ? 'text-foreground caret-success placeholder:text-muted-foreground'
                   : 'text-transparent caret-transparent placeholder:text-transparent',
@@ -596,6 +596,7 @@ export function Editor({
                       value={body}
                       onChange={onBodyChange}
                       mode={editorMode}
+                      vaultIdentity={vaultIdentity}
                       onOutlineChange={(next) => setHeadings((current) => sameHeadingList(current, next) ? current : next)}
                       onActiveHeadingChange={setActiveHeadingId}
                       outlineNavigationRequest={outlineNavigationRequest}

@@ -37,6 +37,7 @@ import { peekCloseAriaLabel, peekContainerAriaLabel, type PeekContainerMode } fr
 import { formatPropertyValue as defaultFormatPropertyValue } from './property-value-format';
 import { PropertyEditor } from './editor/PropertyEditor';
 import { TagEditor } from './editor/TagEditor';
+import { RelationControl } from './RelationControl';
 import { hasBlockingRowIssues } from './database-table';
 
 const CodeMirrorEditor = lazy(() =>
@@ -50,11 +51,17 @@ function FallbackPropertyControl({
   value,
   label,
   onChange,
+  relationReferences,
+  sourceDatabaseId,
+  onCreateRelation,
 }: {
   property: Property;
   value: unknown;
   label: string;
   onChange: (value: unknown) => void;
+  relationReferences?: readonly RelationReference[];
+  sourceDatabaseId?: string;
+  onCreateRelation?: (title: string) => Promise<string | null>;
 }) {
   if (property.type === 'checkbox') {
     return (
@@ -132,9 +139,15 @@ function FallbackPropertyControl({
   }
   if (property.type === 'relation') {
     return (
-      <p className="text-xs text-muted-foreground">
-        Open the full Databases view to edit relation links for {property.name}.
-      </p>
+      <RelationControl
+        property={property}
+        value={value}
+        label={label}
+        references={relationReferences ? [...relationReferences] : []}
+        databaseId={sourceDatabaseId}
+        onChange={onChange}
+        onCreate={onCreateRelation}
+      />
     );
   }
   return (
@@ -296,6 +309,14 @@ export function NotePeekSheet({
   function handleClose(): void {
     if (saving || propertySaving) return;
     onClose();
+  }
+
+  async function createRelatedRecord(property: Property, title: string): Promise<string | null> {
+    const targetDatabaseId = property.relation?.databaseId;
+    if (targetDatabaseId === undefined) return null;
+    const created = await api.createNote({ title });
+    await api.addDatabaseNote(targetDatabaseId, created.note.id, created.note.contentHash);
+    return created.note.id;
   }
 
   const headerTitle = note?.title ?? row?.title ?? (mode === 'dialog' ? 'Center peek' : 'Side peek');
@@ -474,6 +495,9 @@ export function NotePeekSheet({
                                   property={property}
                                   value={propertyDraft}
                                   label={propertyLabel}
+                                  relationReferences={row.relations?.[property.id]}
+                                  sourceDatabaseId={database.id}
+                                  onCreateRelation={(title) => createRelatedRecord(property, title)}
                                   onChange={setPropertyDraft}
                                 />
                               )}
@@ -585,6 +609,7 @@ export function NotePeekSheet({
                 }}
                 mode="live"
                 notes={notes}
+                vaultIdentity={vaultIdentity}
                 onOpenNote={(targetId) => {
                   onClose();
                   onOpenFullPage(targetId);

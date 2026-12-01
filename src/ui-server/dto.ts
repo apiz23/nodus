@@ -236,6 +236,8 @@ export interface UiByobSyncStatusResponse {
   pendingChanges?: import('../storage/index.js').ByobLocalChangesSummary;
 }
 
+export type UiByobRemoteCheckResponse = import('../storage/index.js').ByobRemoteCheck;
+
 export type UiVaultSetupReason = 'first-run' | 'saved-vault-unavailable' | 'preferences-invalid' | 'environment-vault-unavailable';
 
 export interface UiVaultSetupState {
