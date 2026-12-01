@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createNote } from '../src/domain/note.js';
@@ -9,6 +9,7 @@ import {
   SUPABASE_BYOB_SETUP_SQL,
   SupabaseStorageProvider,
   deleteByobConfig,
+  inspectByobLocalChanges,
   readByobConfig,
   saveByobConfig,
   syncByobVault,
@@ -320,10 +321,15 @@ describe('Milestone 3: SupabaseStorageProvider & BYOB sync', () => {
           expect(savedBody.configured).toBe(true);
           expect(savedBody.config?.anonKeyPreview).toBe('sb_a…1234');
           expect(JSON.stringify(savedBody)).not.toContain('sb_anon_secret_test_key_1234');
+          // Local-first change inspection: the seeded note is untracked until the first sync.
+          expect(savedBody.pendingChanges).toMatchObject({ modified: 0, added: 1, deleted: 0, total: 1 });
+          expect(savedBody.pendingChanges?.changes[0]).toEqual({ path: 'notes/local-initial.md', kind: 'added' });
 
           const afterStatus = await (await fetch(`${apiBase}/api/status`)).json() as UiVaultStatus;
           expect(afterStatus.sync.status).toBe('connected');
           expect(afterStatus.sync.label).toBe('BYOB Supabase configured');
+          expect(afterStatus.sync.pendingChanges?.added).toBe(1);
+          expect(afterStatus.sync.trackedCount).toBe(0);
 
           // 3. Test connection endpoint.
           const testRes = await fetch(`${apiBase}/api/sync/byob/test`, {
@@ -353,6 +359,10 @@ describe('Milestone 3: SupabaseStorageProvider & BYOB sync', () => {
           expect(initialSync.structuredSynced).toMatchObject({ notes: 1, databases: 0, rows: 0, views: 0 });
           expect(remote.structured.get('nodus_notes')).toHaveLength(1);
           expect(remote.objects.get('team-dev/attachments/brief.txt')?.toString('utf8')).toBe('binary-payload-v1');
+          const syncedStatus = await (await fetch(`${apiBase}/api/sync/byob`)).json() as UiByobSyncStatusResponse;
+          expect(syncedStatus.trackedCount).toBeGreaterThan(0);
+          expect(syncedStatus.pendingChanges).toMatchObject({ modified: 0, added: 0, deleted: 0, total: 0 });
+          expect(syncedStatus.pendingChanges?.changes).toEqual([]);
 
           // 4b. Toggle Local-only mode off and back Online without losing stored config.
           const pauseRes = await fetch(`${apiBase}/api/sync/byob`, {
@@ -373,6 +383,9 @@ describe('Milestone 3: SupabaseStorageProvider & BYOB sync', () => {
           // 5. Simulate concurrent local AND remote edits to trigger 3-way conflict detection.
           const currentLocal = await readFile(join(vaultRoot, 'notes', 'local-initial.md'), 'utf8');
           await writeFile(join(vaultRoot, 'notes', 'local-initial.md'), `${currentLocal}\nLocal edit\n`);
+          const editedStatus = await (await fetch(`${apiBase}/api/sync/byob`)).json() as UiByobSyncStatusResponse;
+          expect(editedStatus.pendingChanges).toMatchObject({ modified: 1, added: 0, deleted: 0, total: 1 });
+          expect(editedStatus.pendingChanges?.changes).toEqual([{ path: 'notes/local-initial.md', kind: 'modified' }]);
           const remoteKey = 'team-dev:notes/local-initial.md';
           const remoteContent = `${currentLocal}\nRemote edit\n`;
           remote.rows.set(remoteKey, {
@@ -424,6 +437,72 @@ describe('Milestone 3: SupabaseStorageProvider & BYOB sync', () => {
     }
   });
 
+  it('inspects local BYOB changes without contacting Supabase', async () => {
+    await withTempDir(async (root) => {
+      const vaultRoot = join(root, 'vault');
+      const firstPath = 'notes/first.md';
+      const secondPath = 'notes/second.md';
+      const vault = await FileSystemVault.open(vaultRoot);
+      try {
+        await vault.createNote(createNote({
+          id: '22222222-2222-4222-8222-222222222222',
+          title: 'First',
+          path: firstPath,
+          body: '# First\n',
+          now: '2026-12-01T08:00:00Z',
+        }));
+        await vault.createNote(createNote({
+          id: '33333333-3333-4333-8333-333333333333',
+          title: 'Second',
+          path: secondPath,
+          body: '# Second\n',
+          now: '2026-12-01T08:00:00Z',
+        }));
+      } finally {
+        vault.dispose();
+      }
+
+      // Without a snapshot every local text file is reported as new.
+      expect(await inspectByobLocalChanges(vaultRoot)).toMatchObject({ modified: 0, added: 2, deleted: 0, total: 2 });
+
+      const firstContent = await readFile(join(vaultRoot, firstPath), 'utf8');
+      const secondContent = await readFile(join(vaultRoot, secondPath), 'utf8');
+      const state = {
+        lastSyncAt: '2026-12-01T08:00:00Z',
+        files: {
+          [firstPath]: { localHash: sha256(firstContent), remoteHash: sha256(firstContent) },
+          [secondPath]: { localHash: sha256(secondContent), remoteHash: sha256(secondContent) },
+        },
+      };
+      await mkdir(join(vaultRoot, '.nodus'), { recursive: true });
+      await writeFile(join(vaultRoot, '.nodus', 'byob-sync-state.json'), JSON.stringify({
+        format: 'nodus-byob-sync-state',
+        version: 1,
+        ...state,
+      }));
+
+      expect(await inspectByobLocalChanges(vaultRoot)).toEqual({ modified: 0, added: 0, deleted: 0, total: 0, changes: [] });
+      // A preloaded snapshot avoids re-reading the state file.
+      expect(await inspectByobLocalChanges(vaultRoot, state)).toMatchObject({ total: 0 });
+
+      await writeFile(join(vaultRoot, firstPath), `${firstContent}\nLocal edit\n`);
+      await writeFile(join(vaultRoot, 'notes', 'brand-new.md'), '# Brand new\n');
+      await unlink(join(vaultRoot, secondPath));
+
+      expect(await inspectByobLocalChanges(vaultRoot)).toEqual({
+        modified: 1,
+        added: 1,
+        deleted: 1,
+        total: 3,
+        changes: [
+          { path: 'notes/brand-new.md', kind: 'added' },
+          { path: firstPath, kind: 'modified' },
+          { path: secondPath, kind: 'deleted' },
+        ],
+      });
+    });
+  });
+
   it('saves, masks, and clears BYOB config helpers directly', async () => {
     await withTempDir(async (root) => {
       const saved = await saveByobConfig(root, {
@@ -455,6 +534,45 @@ describe('Milestone 3: SupabaseStorageProvider & BYOB sync', () => {
 
       await deleteByobConfig(root);
       expect(await readByobConfig(root)).toBeNull();
+    });
+  });
+
+  it('skips binary image assets under notes/ during both sync and local change inspection', async () => {
+    await withTempDir(async (root) => {
+      const vaultRoot = join(root, 'vault');
+      const vault = await FileSystemVault.open(vaultRoot);
+      try {
+        await vault.createNote(createNote({
+          id: '44444444-4444-4444-8444-444444444444',
+          title: 'Intro',
+          path: 'notes/intro.md',
+          body: '# Intro\n',
+          now: '2026-12-01T08:00:00Z',
+        }));
+      } finally {
+        vault.dispose();
+      }
+      await mkdir(join(vaultRoot, 'notes', 'assets'), { recursive: true });
+      await writeFile(join(vaultRoot, 'notes', 'assets', 'diagram.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff]));
+
+      const pending = await inspectByobLocalChanges(vaultRoot);
+      expect(pending.changes.map((c) => c.path)).toEqual(['notes/intro.md']);
+
+      const written: string[] = [];
+      const result = await syncByobVault(vaultRoot, {
+        provider: {
+          listFiles: async () => [],
+          readFile: async () => '',
+          writeFile: async (path: string) => {
+            written.push(path);
+            return { path, updatedAt: '2026-12-01T08:00:00Z', contentHash: 'h', size: 1 };
+          },
+          deleteFile: async () => {},
+          exists: async () => false,
+        } as unknown as SupabaseStorageProvider,
+      });
+      expect(written).toEqual(['notes/intro.md']);
+      expect(result.pushed).toEqual(['notes/intro.md']);
     });
   });
 });

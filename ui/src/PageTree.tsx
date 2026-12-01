@@ -1,7 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import { AlertCircle, ChevronRight, Copy, FilePlus, FileText, Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import type { ByobLocalChange, ByobLocalChangeKind } from '../../src/storage/index.js';
 import type { UiFolderImpact, UiNoteSummary, UiSearchResult } from '../../src/ui-server/dto';
+import {
+  buildFolderChangeMap,
+  changeKindCode,
+  changeKindColorClass,
+  changeKindLabel,
+} from './syncChangeBadge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -66,6 +73,8 @@ interface PageTreeProps {
   onDeleteNote: (id: string) => void;
   onClearSearch: () => void;
   onRetry: () => void;
+  syncChanges?: readonly ByobLocalChange[];
+  dirtyNoteId?: string | null;
 }
 
 function addNote(root: FolderNode, note: UiNoteSummary): void {
@@ -196,7 +205,17 @@ export function PageTree({
   onDeleteNote,
   onClearSearch,
   onRetry,
+  syncChanges = [],
+  dirtyNoteId = null,
 }: PageTreeProps) {
+  const noteChangeByPath = useMemo(() => {
+    const map = new Map<string, ByobLocalChangeKind>();
+    for (const change of syncChanges) {
+      if (change.kind !== 'deleted') map.set(change.path, change.kind);
+    }
+    return map;
+  }, [syncChanges]);
+  const folderChangeByPath = useMemo(() => buildFolderChangeMap(syncChanges), [syncChanges]);
   const tree = useMemo(() => {
     const root: FolderNode = { name: '', path: '', storagePath: '', folders: new Map(), notes: [] };
     for (const path of folders) addFolder(root, path);
@@ -621,6 +640,9 @@ export function PageTree({
                       onRenameNote={onRenameNote}
                       onDeleteNote={onDeleteNote}
                       onActionAnnouncement={setActionAnnouncement}
+                      noteChangeKind={row.kind === 'note' ? noteChangeByPath.get(row.note.path) : undefined}
+                      folderChangeKind={row.kind === 'folder' ? folderChangeByPath.get(row.folder.path) : undefined}
+                      dirtyDraft={row.kind === 'note' && row.note.id === dirtyNoteId}
                     />
                   </div>
                 );
@@ -702,6 +724,9 @@ function TreeRowContent({
   onRenameNote,
   onDeleteNote,
   onActionAnnouncement,
+  noteChangeKind,
+  folderChangeKind,
+  dirtyDraft = false,
 }: {
   row: VisibleTreeRow;
   index: number;
@@ -723,6 +748,9 @@ function TreeRowContent({
   onRenameNote: (id: string) => void;
   onDeleteNote: (id: string) => void;
   onActionAnnouncement: (message: string) => void;
+  noteChangeKind?: ByobLocalChangeKind;
+  folderChangeKind?: 'modified' | 'added';
+  dirtyDraft?: boolean;
 }) {
   const isActive = row.key === activeTreeRowKey;
   const rowTabIndex = isActive ? 0 : -1;
@@ -742,7 +770,7 @@ function TreeRowContent({
         aria-level={row.depth + 1}
         aria-posinset={row.position}
         aria-setsize={row.setSize}
-        aria-label={`${folder.name}, ${row.noteCount} ${row.noteCount === 1 ? 'page' : 'pages'}`}
+        aria-label={`${folder.name}, ${row.noteCount} ${row.noteCount === 1 ? 'page' : 'pages'}${folderChangeKind ? ', contains unsynced changes' : ''}`}
         tabIndex={rowTabIndex}
         className={cn(
           'h-7 min-w-0 flex-1 justify-start gap-1.5 rounded-[4px] pr-1 text-left text-[13px] font-normal text-sidebar-foreground/85 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
@@ -755,7 +783,14 @@ function TreeRowContent({
       >
         <ChevronRight className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
         {open ? <FolderOpen className="size-4 shrink-0 text-muted-foreground" /> : <Folder className="size-4 shrink-0 text-muted-foreground" />}
-        <span className="truncate">{folder.name}</span>
+        <span className={cn('min-w-0 flex-1 truncate', folderChangeKind && changeKindColorClass(folderChangeKind))}>{folder.name}</span>
+        {folderChangeKind ? (
+          <span
+            className={cn('size-1.5 shrink-0 rounded-full', folderChangeKind === 'modified' ? 'bg-amber-500' : 'bg-emerald-500')}
+            title={changeKindLabel(folderChangeKind)}
+            aria-hidden="true"
+          />
+        ) : null}
       </Button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -776,6 +811,7 @@ function TreeRowContent({
 
   const note = row.note;
   const filename = note.path.split('/').at(-1);
+  const changeTitleSuffix = noteChangeKind ? `\n${changeKindLabel(noteChangeKind)}` : '';
   return <div className="group flex h-7 min-w-0 items-center rounded-[4px]">
     <Button
       ref={rowRef}
@@ -784,7 +820,7 @@ function TreeRowContent({
       role="treeitem"
       data-tree-index={index}
       aria-selected={note.id === selectedId}
-      aria-label={`${note.title} (${filename})`}
+      aria-label={`${note.title} (${filename})${noteChangeKind ? `, ${changeKindLabel(noteChangeKind)}` : ''}${dirtyDraft ? ', unsaved draft' : ''}`}
       aria-level={row.depth + 1}
       aria-posinset={row.position}
       aria-setsize={row.setSize}
@@ -797,10 +833,26 @@ function TreeRowContent({
       style={{ paddingLeft: `${6 + row.depth * 16 + 18}px` }}
       onFocus={onFocus}
       onClick={() => onOpen(note.id)}
-      title={`${note.title}\n${note.path}`}
+      title={`${note.title}\n${note.path}${changeTitleSuffix}`}
     >
       <PageIcon icon={note.icon} className="size-4 shrink-0 text-[13px]" />
-      <span className="truncate">{filename}</span>
+      <span className={cn('min-w-0 flex-1 truncate', noteChangeKind && changeKindColorClass(noteChangeKind))}>{filename}</span>
+      {dirtyDraft ? (
+        <span
+          className="size-1.5 shrink-0 rounded-full bg-amber-500"
+          title="Unsaved draft — press Ctrl/Cmd+S to save"
+          aria-hidden="true"
+        />
+      ) : null}
+      {noteChangeKind ? (
+        <span
+          className={cn('shrink-0 font-mono text-[10px] font-semibold leading-none', changeKindColorClass(noteChangeKind))}
+          title={changeKindLabel(noteChangeKind)}
+          aria-hidden="true"
+        >
+          {changeKindCode(noteChangeKind)}
+        </span>
+      ) : null}
     </Button>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>

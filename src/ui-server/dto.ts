@@ -221,6 +221,9 @@ export interface UiVaultStatus {
     status: 'not-connected' | 'connected';
     label: string;
     detail: string;
+    lastSyncAt?: string | null;
+    trackedCount?: number;
+    pendingChanges?: import('../storage/index.js').ByobLocalChangesSummary;
   };
 }
 
@@ -230,6 +233,7 @@ export interface UiByobSyncStatusResponse {
   lastSyncAt: string | null;
   trackedCount: number;
   setupSql: string;
+  pendingChanges?: import('../storage/index.js').ByobLocalChangesSummary;
 }
 
 export type UiVaultSetupReason = 'first-run' | 'saved-vault-unavailable' | 'preferences-invalid' | 'environment-vault-unavailable';

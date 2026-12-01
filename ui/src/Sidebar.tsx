@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import {
   Activity,
   CalendarCheck,
+  Check,
   Sparkles,
   ChevronDown,
   CircleHelp,
@@ -9,9 +10,9 @@ import {
   Database,
   Compass,
   FileText,
-  FolderClosed,
   FolderKanban,
   FolderOpen,
+  GitBranch,
   HardDrive,
   ListTodo,
   Moon,
@@ -23,7 +24,9 @@ import {
   Sun,
   X,
 } from 'lucide-react';
+import type { ByobLocalChange } from '../../src/storage/index.js';
 import type { UiFolderImpact, UiNoteSummary, UiSearchResult, UiVaultStatus } from '../../src/ui-server/dto';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -34,8 +37,10 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
+import { changeKindCode, changeKindColorClass, changeKindLabel } from './syncChangeBadge';
 import { NodusMark } from './NodusMark';
 import { NoteFiltersPopover } from './NoteFiltersPopover';
 import { SearchLibraryPopover } from './SearchLibraryPopover';
@@ -148,6 +153,8 @@ interface SidebarProps {
   onSwitchStorageMode?: (mode: 'local' | 'online') => void;
   onSyncNow?: () => void;
   syncingNow?: boolean;
+  syncChanges?: readonly ByobLocalChange[];
+  dirtyNoteId?: string | null;
 }
 
 const paletteShortcut = shortcutLabel(shortcutById('command-palette').binding, detectPlatform());
@@ -223,8 +230,13 @@ export function Sidebar({
   onSwitchStorageMode,
   onSyncNow,
   syncingNow = false,
+  syncChanges,
+  dirtyNoteId = null,
 }: SidebarProps) {
-  const isOnline = status?.sync.status === 'connected';
+  const isOnline = status?.sync?.status === 'connected';
+  const pendingSummary = status?.sync?.pendingChanges;
+  const resolvedChanges = syncChanges ?? pendingSummary?.changes ?? [];
+  const noteByPath = new Map(notes.map((note) => [note.path, note]));
   const discoveredProjects = projects ?? extractProjectNames(notes);
   const compact = collapsed && !open;
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -299,17 +311,180 @@ export function Sidebar({
         aria-busy={navigationLocked || undefined}
         inert={navigationLocked || undefined}
       >
-        <div className={cn('flex w-full items-center gap-2 px-1', compact && 'md:justify-center')}>
-          <NodusMark className="size-7 shrink-0 text-foreground" />
-          {compact ? null : (
-            <div className="min-w-0 leading-tight">
-              <div className="truncate text-[13px] font-semibold tracking-tight">Nodus</div>
-              <div className="flex items-center gap-1 truncate text-[10.5px] text-muted-foreground">
-                <span className={cn('size-1.5 shrink-0 rounded-full', isOnline ? 'bg-success' : 'bg-muted-foreground/60')} aria-hidden="true" />
-                <span className="truncate">{isOnline ? 'Supabase · Online' : 'Local workspace'}</span>
-              </div>
-            </div>
-          )}
+        <div className={cn('flex w-full items-center gap-1.5 px-1', compact && 'md:justify-center')}>
+          {compact ? null : <NodusMark className="size-7 shrink-0 text-foreground" />}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size={compact ? 'icon' : 'default'}
+                className={cn(
+                  'min-w-0 justify-start border border-transparent text-left hover:border-sidebar-border hover:bg-sidebar-accent',
+                  compact ? 'md:size-9 md:justify-center' : 'h-10 flex-1 gap-1.5 px-1.5',
+                )}
+                aria-label={`Vault menu: ${status?.vault.name ?? 'Loading vault'}`}
+                title={compact ? (status?.vault.name ?? 'Current vault') : status?.vault.path}
+                disabled={navigationLocked}
+              >
+                {compact ? (
+                  <NodusMark className="size-6 shrink-0 text-foreground" />
+                ) : (
+                  <>
+                    <span className="min-w-0 flex-1 leading-tight">
+                      <span className="block truncate text-[12.5px] font-semibold tracking-tight text-foreground">
+                        {status?.vault.name ?? 'Opening vault…'}
+                      </span>
+                      <span className="mt-0.5 flex items-center gap-1 truncate text-[10.5px] font-normal text-muted-foreground">
+                        <span className={cn('size-1.5 shrink-0 rounded-full', isOnline ? 'bg-success' : 'bg-muted-foreground/60')} aria-hidden="true" />
+                        <span className="truncate">{isOnline ? 'Supabase · Online' : 'Local workspace'}</span>
+                      </span>
+                    </span>
+                    <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
+                  </>
+                )}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" side={compact ? 'right' : 'bottom'} className="w-60">
+              <DropdownMenuLabel className="font-normal">
+                <span className="block truncate font-medium text-foreground">{status?.vault.name ?? 'Current vault'}</span>
+                <span className="mt-0.5 block truncate font-mono text-[10px] text-muted-foreground" title={status?.vault.path}>
+                  {status?.vault.path ?? 'Waiting for local storage'}
+                </span>
+              </DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              {isOnline ? (
+                <>
+                  <DropdownMenuItem
+                    disabled={navigationLocked || syncingNow}
+                    onSelect={() => { onSyncNow?.(); }}
+                  >
+                    <RefreshCw className={syncingNow ? 'animate-spin' : undefined} />
+                    {syncingNow ? 'Syncing with Supabase…' : 'Sync now with Supabase'}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={navigationLocked || syncingNow}
+                    onSelect={() => { onSwitchStorageMode?.('local'); }}
+                  >
+                    <HardDrive />
+                    Switch to Local only
+                  </DropdownMenuItem>
+                </>
+              ) : (
+                <DropdownMenuItem
+                  disabled={navigationLocked || syncingNow}
+                  onSelect={() => { onSwitchStorageMode ? onSwitchStorageMode('online') : onView('settings'); }}
+                >
+                  <Cloud />
+                  Switch to Supabase (Online)
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={navigationLocked} onSelect={onOpenAnotherVault}>
+                <FolderOpen />
+                {switchingVault ? 'Opening vault…' : 'Open another vault'}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => { onView('settings'); onClose(); }}>
+                <Settings />
+                Vault settings
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          {!compact && pendingSummary !== undefined ? (
+            pendingSummary.total === 0 ? (
+              status?.sync?.lastSyncAt ? (
+                <Badge
+                  variant="outline"
+                  className="shrink-0 gap-1 border-success/40 px-1.5 py-0 text-[10px] font-medium text-success"
+                  title={`All tracked files match Supabase (${status.sync.lastSyncAt})`}
+                >
+                  <Check className="size-2.5" aria-hidden="true" />
+                  Synced
+                </Badge>
+              ) : null
+            ) : (
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    className="h-5 shrink-0 gap-1 border-amber-500/40 px-1.5 text-[10px] font-medium text-amber-700 dark:text-amber-300"
+                    aria-label={`${pendingSummary.total} local sync ${pendingSummary.total === 1 ? 'change' : 'changes'}`}
+                    title="Local changes not yet synced to Supabase"
+                  >
+                    <GitBranch className="size-2.5" aria-hidden="true" />
+                    {pendingSummary.total}
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="start" side="bottom" className="w-72 p-0" aria-label="Pending Supabase sync changes">
+                  <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold">Pending Sync Changes</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {pendingSummary.modified}M · {pendingSummary.added}U · {pendingSummary.deleted}D
+                      </p>
+                    </div>
+                    {isOnline && onSyncNow ? (
+                      <Button
+                        type="button"
+                        size="xs"
+                        disabled={navigationLocked || syncingNow}
+                        onClick={() => onSyncNow()}
+                      >
+                        <RefreshCw className={cn('size-3', syncingNow && 'animate-spin')} data-icon="inline-start" />
+                        {syncingNow ? 'Syncing…' : 'Sync now'}
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={navigationLocked || syncingNow}
+                        onClick={() => onSwitchStorageMode ? onSwitchStorageMode('online') : onView('settings')}
+                      >
+                        Sync Online
+                      </Button>
+                    )}
+                  </div>
+                  <ul className="max-h-60 divide-y overflow-y-auto px-2 py-1 text-xs">
+                    {pendingSummary.changes.map((change) => {
+                      const matchedNote = noteByPath.get(change.path);
+                      return (
+                        <li key={change.path} className="flex items-center gap-2 py-1.5">
+                          <span
+                            className={cn('w-3.5 shrink-0 text-center font-mono text-[11px] font-semibold', changeKindColorClass(change.kind))}
+                            title={changeKindLabel(change.kind)}
+                          >
+                            {changeKindCode(change.kind)}
+                          </span>
+                          {matchedNote ? (
+                            <Button
+                              type="button"
+                              variant="link"
+                              size="xs"
+                              className="h-auto min-w-0 flex-1 justify-start truncate p-0 text-left text-[11px]"
+                              title={change.path}
+                              onClick={() => {
+                                onOpen(matchedNote.id);
+                                onClose();
+                              }}
+                            >
+                              <span className="truncate">{matchedNote.title || change.path}</span>
+                            </Button>
+                          ) : (
+                            <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground" title={change.path}>
+                              {change.path}
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </PopoverContent>
+              </Popover>
+            )
+          ) : null}
           <Button
             type="button"
             variant="ghost"
@@ -322,80 +497,6 @@ export function Sidebar({
             <X />
           </Button>
         </div>
-
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size={compact ? 'icon' : 'default'}
-              className={cn(
-                'w-full min-w-0 justify-start border border-transparent text-left hover:border-sidebar-border hover:bg-sidebar-accent',
-                compact ? 'md:size-9 md:justify-center' : 'h-[54px] gap-2 px-2',
-              )}
-              aria-label={`Vault menu: ${status?.vault.name ?? 'Loading vault'}`}
-              title={compact ? status?.vault.name ?? 'Current vault' : undefined}
-              disabled={navigationLocked}
-            >
-              <FolderClosed className="size-4 shrink-0 text-muted-foreground" />
-              {compact ? null : (
-                <span className="min-w-0 flex-1 leading-tight">
-                  <span className="block truncate text-[12.5px] font-medium text-foreground">
-                    {status?.vault.name ?? 'Opening vault…'}
-                  </span>
-                  <span className="mt-0.5 block truncate font-mono text-[10px] font-normal text-muted-foreground" title={status?.vault.path}>
-                    {shortPath(status?.vault.path)}
-                  </span>
-                </span>
-              )}
-              {compact ? null : <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />}
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" side={compact ? 'right' : 'bottom'} className="w-60">
-            <DropdownMenuLabel className="font-normal">
-              <span className="block truncate font-medium text-foreground">{status?.vault.name ?? 'Current vault'}</span>
-              <span className="mt-0.5 block truncate font-mono text-[10px] text-muted-foreground" title={status?.vault.path}>
-                {status?.vault.path ?? 'Waiting for local storage'}
-              </span>
-            </DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            {isOnline ? (
-              <>
-                <DropdownMenuItem
-                  disabled={navigationLocked || syncingNow}
-                  onSelect={() => { onSyncNow?.(); }}
-                >
-                  <RefreshCw className={syncingNow ? 'animate-spin' : undefined} />
-                  {syncingNow ? 'Syncing with Supabase…' : 'Sync now with Supabase'}
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  disabled={navigationLocked || syncingNow}
-                  onSelect={() => { onSwitchStorageMode?.('local'); }}
-                >
-                  <HardDrive />
-                  Switch to Local only
-                </DropdownMenuItem>
-              </>
-            ) : (
-              <DropdownMenuItem
-                disabled={navigationLocked || syncingNow}
-                onSelect={() => { onSwitchStorageMode ? onSwitchStorageMode('online') : onView('settings'); }}
-              >
-                <Cloud />
-                Switch to Supabase (Online)
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem disabled={navigationLocked} onSelect={onOpenAnotherVault}>
-              <FolderOpen />
-              {switchingVault ? 'Opening vault…' : 'Open another vault'}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => { onView('settings'); onClose(); }}>
-              <Settings />
-              Vault settings
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
 
         {compact ? (
           <Tooltip>
@@ -584,6 +685,8 @@ export function Sidebar({
             onDeleteNote={onDeleteNote}
             onClearSearch={onClearSearch}
             onRetry={onRetry}
+            syncChanges={resolvedChanges}
+            dirtyNoteId={dirtyNoteId}
           />
         )}
 
@@ -644,10 +747,4 @@ export function Sidebar({
       </aside>
     </>
   );
-}
-
-function shortPath(path: string | undefined): string {
-  if (path === undefined) return 'Waiting for local storage';
-  const parts = path.split(/[\\/]/).filter(Boolean);
-  return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : path;
 }

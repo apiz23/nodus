@@ -32,6 +32,13 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { cn } from '@/lib/utils';
 import { api, ApiError } from './api';
 import { CalendarView, KanbanView } from './DatabaseLayouts';
+import { DatabaseOpenModeControl } from './DatabaseOpenModeControl';
+import {
+  opensDatabaseRowFullPage,
+  peekContainerForMode,
+  useDatabaseOpenMode,
+  type PeekContainerMode,
+} from './databaseOpenMode';
 import { ErrorBoundary } from './ErrorBoundary';
 import { formatDateTime } from './format';
 import { formatPropertyValue } from './property-value-format';
@@ -40,6 +47,10 @@ import { findTasksDatabase } from './TodayView';
 
 const MarkdownPreview = lazy(() =>
   import('./editor/MarkdownPreview').then((module) => ({ default: module.MarkdownPreview })),
+);
+
+const NotePeekSheet = lazy(() =>
+  import('./NotePeekSheet').then((module) => ({ default: module.NotePeekSheet })),
 );
 
 export type ProjectHubTab = 'overview' | 'tasks' | 'notes';
@@ -290,6 +301,16 @@ export function ProjectHubView({
   const [editingCell, setEditingCell] = useState<{ row: UiDatabaseRow; property: Property; value: string } | null>(null);
   const [editSaving, setEditSaving] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const [openMode, setOpenMode] = useDatabaseOpenMode();
+  const [peekState, setPeekState] = useState<{ noteId: string; mode: PeekContainerMode } | null>(null);
+
+  function openTaskRow(id: string): void {
+    if (opensDatabaseRowFullPage(openMode)) {
+      onOpenNote(id);
+      return;
+    }
+    setPeekState({ noteId: id, mode: peekContainerForMode(openMode) });
+  }
 
   const statusProp = tasksDb ? findPropertyByNames(tasksDb.properties, ['status']) ?? tasksDb.properties.find((p) => p.type === 'select') : undefined;
   const dueProp = tasksDb ? findPropertyByNames(tasksDb.properties, ['due date', 'date']) ?? tasksDb.properties.find((p) => p.type === 'date') : undefined;
@@ -527,10 +548,13 @@ export function ProjectHubView({
                         Calendar
                       </Button>
                     </div>
-                    <Button type="button" variant="ghost" size="sm" disabled={rowsLoading} onClick={() => setRowsRevision((value) => value + 1)}>
-                      <RefreshCw data-icon="inline-start" />
-                      Refresh
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <DatabaseOpenModeControl compact value={openMode} onChange={setOpenMode} ariaLabel="Open project rows in" />
+                      <Button type="button" variant="ghost" size="sm" disabled={rowsLoading} onClick={() => setRowsRevision((value) => value + 1)}>
+                        <RefreshCw data-icon="inline-start" />
+                        Refresh
+                      </Button>
+                    </div>
                   </div>
 
                   {rowsError !== null ? (
@@ -553,7 +577,8 @@ export function ProjectHubView({
                         property={statusProp}
                         visibleProperties={visibleTaskProps.filter((prop) => prop.id !== statusProp.id)}
                         disabled={editSaving}
-                        onOpen={onOpenNote}
+                        onOpen={openTaskRow}
+                        onPeek={(id) => setPeekState({ noteId: id, mode: peekContainerForMode(openMode) })}
                         onEdit={openInlineEdit}
                         formatValue={formatPropertyValue}
                       />
@@ -569,7 +594,7 @@ export function ProjectHubView({
                         property={dueProp}
                         visibleProperties={visibleTaskProps.filter((prop) => prop.id !== dueProp.id)}
                         disabled={editSaving}
-                        onOpen={onOpenNote}
+                        onOpen={openTaskRow}
                         onOpenEvent={(event) => onOpenNote(event.navigation.noteId)}
                         onEdit={(row, prop) => openInlineEdit(row, prop)}
                         onEditCalendarEvent={async (event, start) => {
@@ -622,7 +647,7 @@ export function ProjectHubView({
                                     variant="link"
                                     size="sm"
                                     className="h-auto whitespace-normal p-0 text-left font-medium"
-                                    onClick={() => onOpenNote(row.noteId)}
+                                    onClick={() => openTaskRow(row.noteId)}
                                   >
                                     {row.title || 'Untitled'}
                                   </Button>
@@ -731,6 +756,29 @@ export function ProjectHubView({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {peekState !== null ? (
+        <Suspense fallback={null}>
+          <NotePeekSheet
+            noteId={peekState.noteId}
+            mode={peekState.mode}
+            onModeChange={(next) => {
+              setPeekState((current) => current === null ? current : { ...current, mode: next });
+              setOpenMode(next);
+            }}
+            database={tasksDb}
+            row={projectRows.find((item) => item.noteId === peekState.noteId) ?? null}
+            notes={notes}
+            vaultIdentity={vaultKey ?? ''}
+            onClose={() => setPeekState(null)}
+            onOpenFullPage={(id) => onOpenNote(id)}
+            onRowChanged={() => {
+              setRowsRevision((value) => value + 1);
+              void onVaultUpdated?.();
+            }}
+          />
+        </Suspense>
+      ) : null}
     </section>
   );
 }

@@ -20,6 +20,7 @@ const CONFIG_FORMAT = 'nodus-byob-sync-config';
 const STATE_FORMAT = 'nodus-byob-sync-state';
 const CONFIG_VERSION = 1;
 const SYNC_TEXT_PREFIXES = ['notes', 'databases', 'database-views', 'templates'] as const;
+const SYNC_TEXT_EXTENSIONS = new Set(['.md', '.markdown', '.txt', '.json', '.yaml', '.yml']);
 const ATTACHMENTS_MANIFEST_PATH = '.nodus/attachments-manifest.json';
 
 export interface ByobSyncConfig {
@@ -55,6 +56,21 @@ export interface ByobSyncConflict {
 
 export type ByobSyncMode = 'two-way' | 'push' | 'pull';
 export type ByobConflictResolution = 'keep-local' | 'keep-remote' | 'skip';
+
+export type ByobLocalChangeKind = 'modified' | 'added' | 'deleted';
+
+export interface ByobLocalChange {
+  path: string;
+  kind: ByobLocalChangeKind;
+}
+
+export interface ByobLocalChangesSummary {
+  modified: number;
+  added: number;
+  deleted: number;
+  total: number;
+  changes: ByobLocalChange[];
+}
 
 export interface ByobSyncResult {
   mode: ByobSyncMode;
@@ -282,8 +298,18 @@ async function writeByobSyncState(vaultRoot: string, state: ByobSyncState): Prom
   );
 }
 
+function hasSyncableTextExtension(path: string): boolean {
+  const filename = path.split('/').at(-1) ?? '';
+  const dot = filename.lastIndexOf('.');
+  if (dot <= 0) return false;
+  return SYNC_TEXT_EXTENSIONS.has(filename.slice(dot).toLowerCase());
+}
+
 function isSyncableTextPath(path: string): boolean {
-  return SYNC_TEXT_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+  return (
+    SYNC_TEXT_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`)) &&
+    hasSyncableTextExtension(path)
+  );
 }
 
 async function collectLocalTextMap(local: LocalFsProvider): Promise<Map<string, FileMeta>> {
@@ -291,7 +317,9 @@ async function collectLocalTextMap(local: LocalFsProvider): Promise<Map<string, 
   for (const prefix of SYNC_TEXT_PREFIXES) {
     const files = await local.listFiles(prefix);
     for (const file of files) {
-      map.set(file.path, file);
+      if (isSyncableTextPath(file.path)) {
+        map.set(file.path, file);
+      }
     }
   }
   return map;
@@ -529,5 +557,51 @@ export async function syncByobVault(
     unchangedCount,
     conflicts,
     structuredSynced,
+  };
+}
+
+/**
+ * Computes Git-like local change status against the last synced BYOB snapshot
+ * without making any network requests to Supabase.
+ */
+export async function inspectByobLocalChanges(
+  vaultRoot: string,
+  preloadedState?: ByobSyncState,
+): Promise<ByobLocalChangesSummary> {
+  const state = preloadedState ?? await readByobSyncState(vaultRoot);
+  const local = await LocalFsProvider.open(vaultRoot);
+  const localMap = await collectLocalTextMap(local);
+  const changes: ByobLocalChange[] = [];
+  let modified = 0;
+  let added = 0;
+  let deleted = 0;
+
+  const sortedLocal = [...localMap.entries()].sort(([a], [b]) => a.localeCompare(b));
+  for (const [path, meta] of sortedLocal) {
+    const tracked = state.files[path];
+    if (tracked === undefined) {
+      added += 1;
+      changes.push({ path, kind: 'added' });
+    } else if (meta.contentHash !== tracked.localHash) {
+      modified += 1;
+      changes.push({ path, kind: 'modified' });
+    }
+  }
+
+  const deletedPaths = Object.keys(state.files)
+    .filter((path) => isSyncableTextPath(path) && !localMap.has(path))
+    .sort((a, b) => a.localeCompare(b));
+  for (const path of deletedPaths) {
+    deleted += 1;
+    changes.push({ path, kind: 'deleted' });
+  }
+
+  changes.sort((a, b) => a.path.localeCompare(b.path));
+  return {
+    modified,
+    added,
+    deleted,
+    total: modified + added + deleted,
+    changes,
   };
 }

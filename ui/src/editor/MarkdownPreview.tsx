@@ -300,7 +300,7 @@ export function MarkdownPreview({ value, notePath, notes, onOpenNote, onActiveHe
         if (language === NODUS_VIEW_FENCE_LANGUAGE) {
           const parsed = parseNodusViewDirective(source);
           return parsed.ok
-            ? <NodusViewEmbed key={key} spec={parsed.spec} onOpenNote={onOpenNote} vaultIdentity={vaultIdentity} />
+            ? <NodusViewEmbed key={key} spec={parsed.spec} onOpenNote={onOpenNote} vaultIdentity={vaultIdentity} notes={notes} />
             : <NodusViewEmbedError key={key} message={parsed.message} source={source} />;
         }
         return <FencedCode key={key} code={source} language={language} />;

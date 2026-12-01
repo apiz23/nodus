@@ -13,8 +13,14 @@
  *   node scripts/seed-note-composition-demo.mjs /tmp/nodus-ocgt-demo
  *   node scripts/seed-note-composition-demo.mjs vault --force
  */
-import { access, mkdir, rm, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { access, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { otrackProposalBaseBody, otrackSubpages } from './otrack-demo-data.mjs';
+
+const scriptDir = dirname(fileURLToPath(import.meta.url));
+const repoOtrackAssetsDir = resolve(scriptDir, '..', 'vault', 'notes', 'OC Global Technology', 'Projects', "O'Track", 'assets');
 
 const args = process.argv.slice(2);
 const force = args.includes('--force');
@@ -773,19 +779,7 @@ height: 240
 \`\`\`
 `;
 
-const otrackProposalBody = `# O'Track — Product & Architecture Proposal
-
-Short parent summary hub linking numbered child specifications:
-
-- [[01 Architecture & Scope]] — data flow, barcode badge scan contract & scanner rules
-- [[02 Milestones & Rules]] — rollout phases, acceptance gates & open risks
-
-## System Flow
-\`\`\`mermaid
-flowchart LR
-  Scan[Badge Scan] --> Api[Check-In API]
-  Api --> Log[Audit Log]
-\`\`\`
+const otrackProposalBody = `${otrackProposalBaseBody}
 
 ## O'Track Test Cases
 \`\`\`nodus-view
@@ -882,8 +876,10 @@ const noteFiles = [
   ['notes/OC Global Technology/Projects/OTalk/OTalk QA Report.md', makeNote({ title: 'OTalk QA Report', tags: ['otalk', 'qa', 'report'], body: otalkBody })],
   ['notes/OC Global Technology/Projects/OC Global Tech/OC Global Tech QA Portal.md', makeNote({ title: 'OC Global Tech QA Portal', tags: ['ocgt', 'qa'], body: ocgtPortalBody })],
   ["notes/OC Global Technology/Projects/O'Track/O'Track Proposal.md", makeNote({ title: "O'Track Proposal", tags: ['otrack', 'spec'], body: otrackProposalBody })],
-  ["notes/OC Global Technology/Projects/O'Track/01 Architecture & Scope.md", makeNote({ title: '01 Architecture & Scope', tags: ['otrack', 'spec'], body: "# 01 Architecture & Scope\n\nDefines scanner payload schema, offline check-in buffer, and API validation (`TC-012`).\n\nBack to [[O'Track Proposal]]." })],
-  ["notes/OC Global Technology/Projects/O'Track/02 Milestones & Rules.md", makeNote({ title: '02 Milestones & Rules', tags: ['otrack', 'spec'], body: "# 02 Milestones & Rules\n\n- Phase 1: Barcode token signing\n- Phase 2: Gate check-in dashboard\n\nBack to [[O'Track Proposal]]." })],
+  ...otrackSubpages.map((sub) => [
+    sub.path,
+    makeNote({ title: sub.title, tags: ['otrack', 'spec'], body: sub.body }),
+  ]),
   ...testCaseRows.map((row) => [
     row.file,
     makeNote({
@@ -969,12 +965,28 @@ const noteFiles = [
   ]),
 ];
 
+const targetOtrackAssetsDir = join(target, 'notes', 'OC Global Technology', 'Projects', "O'Track", 'assets');
+let stagedAssetsDir = null;
+try {
+  await access(repoOtrackAssetsDir);
+  stagedAssetsDir = await mkdtemp(join(tmpdir(), 'nodus-otrack-assets-'));
+  await cp(repoOtrackAssetsDir, stagedAssetsDir, { recursive: true });
+} catch {
+  // No existing O'Track assets directory to preserve.
+}
+
 if (force) {
   await rm(join(target, 'notes', 'Demo Workspace'), { recursive: true, force: true });
   await rm(join(target, 'notes', "O'Zone"), { recursive: true, force: true });
   await rm(join(target, 'notes', 'OC Global Technology'), { recursive: true, force: true });
   await rm(join(target, 'databases'), { recursive: true, force: true });
   await rm(join(target, 'database-views'), { recursive: true, force: true });
+}
+
+if (stagedAssetsDir !== null) {
+  await mkdir(targetOtrackAssetsDir, { recursive: true });
+  await cp(stagedAssetsDir, targetOtrackAssetsDir, { recursive: true });
+  await rm(stagedAssetsDir, { recursive: true, force: true });
 }
 
 await mkdir(join(target, 'databases'), { recursive: true });

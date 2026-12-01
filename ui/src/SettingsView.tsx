@@ -278,17 +278,17 @@ export function SettingsView({
               </div>
 
               <div>
-                <Section title="Sync" icon={status?.sync.status === 'connected' ? <Cloud className="size-3.5" /> : <CloudOff className="size-3.5" />}>
+                <Section title="Sync" icon={status?.sync?.status === 'connected' ? <Cloud className="size-3.5" /> : <CloudOff className="size-3.5" />}>
                   <div className="flex items-start gap-2.5 rounded-md border bg-muted/30 px-3 py-2.5">
                     <span
                       className={`mt-1 size-1.5 shrink-0 rounded-full ${
-                        status?.sync.status === 'connected' ? 'bg-success' : 'bg-muted-foreground'
+                        status?.sync?.status === 'connected' ? 'bg-success' : 'bg-muted-foreground'
                       }`}
                     />
                     <div>
-                      <div className="text-xs font-semibold">{status?.sync.label ?? 'Not connected'}</div>
+                      <div className="text-xs font-semibold">{status?.sync?.label ?? 'Not connected'}</div>
                       <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
-                        {status?.sync.detail ??
+                        {status?.sync?.detail ??
                           'Experimental sync exists but is not connected to a relay or wired into this UI. This workspace is local only.'}
                       </p>
                     </div>

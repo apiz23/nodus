@@ -59,12 +59,16 @@ export {
 } from './supabase-provider.js';
 export {
   deleteByobConfig,
+  inspectByobLocalChanges,
   readByobConfig,
   readByobSyncState,
   saveByobConfig,
   syncByobVault,
   toPublicByobConfig,
   type ByobConflictResolution,
+  type ByobLocalChange,
+  type ByobLocalChangeKind,
+  type ByobLocalChangesSummary,
   type ByobSyncConflict,
   type ByobSyncConfig,
   type ByobSyncMode,

@@ -253,6 +253,24 @@ export function restoreWorkspacePreset(undo: WorkspacePresetUndo): WorkspacePref
   return normalizeWorkspacePreferences(undo.previous).preferences;
 }
 
+/**
+ * Notion-style split view: writing side-by-side needs the whole window, so
+ * choosing Split promotes the editor to full width automatically.
+ */
+export function nextEditorLayoutPreferences(
+  preferences: WorkspacePreferences,
+  layout: EditorLayout,
+): WorkspacePreferences {
+  return {
+    ...preferences,
+    editor: {
+      ...preferences.editor,
+      layout,
+      ...(layout === 'split' ? { width: 'full' as const } : {}),
+    },
+  };
+}
+
 export function clearWorkspacePreferences(storage: PreferenceStorage | null, vaultIdentity: string): boolean {
   return saveWorkspacePreferences(storage, vaultIdentity, cloneDefaults(), null);
 }
