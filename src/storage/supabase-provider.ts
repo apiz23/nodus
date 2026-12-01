@@ -5,7 +5,7 @@ import type { FileMeta, VaultStorageProvider } from './provider.js';
 export const SUPABASE_BYOB_DEFAULT_TABLE = 'nodus_files';
 export const SUPABASE_BYOB_DEFAULT_BUCKET = 'nodus-attachments';
 
-export const SUPABASE_BYOB_SETUP_SQL = `-- Run in your Supabase SQL Editor (one-time BYOB workspace setup)
+export const SUPABASE_BYOB_SETUP_SQL = `-- Run in your Supabase SQL Editor (one-time BYOB Notion-style workspace setup)
 create table if not exists public.nodus_files (
   workspace_id text not null default 'default',
   path text not null,
@@ -19,15 +19,87 @@ create table if not exists public.nodus_files (
 create index if not exists nodus_files_workspace_prefix_idx
   on public.nodus_files (workspace_id, path text_pattern_ops);
 
-alter table public.nodus_files enable row level security;
+-- Notion-like structured pages
+create table if not exists public.nodus_notes (
+  workspace_id text not null default 'default',
+  id uuid not null,
+  path text not null,
+  title text not null,
+  body_md text not null default '',
+  tags text[] not null default '{}',
+  aliases text[] not null default '{}',
+  icon text,
+  frontmatter jsonb not null default '{}'::jsonb,
+  content_hash text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (workspace_id, id),
+  unique (workspace_id, path)
+);
 
--- Personal BYOB policy (replace with auth.uid() rules if multi-user Auth is enabled)
+create index if not exists nodus_notes_tags_gin_idx
+  on public.nodus_notes using gin (tags);
+
+-- Notion-like database schemas (Tables / Kanban / Calendar / Gallery / List)
+create table if not exists public.nodus_databases (
+  workspace_id text not null default 'default',
+  id uuid not null,
+  name text not null,
+  properties jsonb not null default '[]'::jsonb,
+  updated_at timestamptz not null default now(),
+  primary key (workspace_id, id)
+);
+
+-- Relational rows connecting notes to typed database properties
+create table if not exists public.nodus_database_rows (
+  workspace_id text not null default 'default',
+  database_id uuid not null,
+  note_id uuid not null,
+  values jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now(),
+  primary key (workspace_id, database_id, note_id),
+  foreign key (workspace_id, database_id) references public.nodus_databases (workspace_id, id) on delete cascade,
+  foreign key (workspace_id, note_id) references public.nodus_notes (workspace_id, id) on delete cascade
+);
+
+create index if not exists nodus_database_rows_values_gin_idx
+  on public.nodus_database_rows using gin (values);
+
+-- Saved database views (filters, sorts, board grouping, column widths/order)
+create table if not exists public.nodus_database_views (
+  workspace_id text not null default 'default',
+  id uuid not null,
+  database_id uuid not null,
+  name text not null,
+  layout text not null check (layout in ('table', 'kanban', 'list', 'calendar', 'gallery')),
+  config jsonb not null default '{}'::jsonb,
+  sort_order integer not null default 0,
+  updated_at timestamptz not null default now(),
+  primary key (workspace_id, id),
+  foreign key (workspace_id, database_id) references public.nodus_databases (workspace_id, id) on delete cascade
+);
+
+alter table public.nodus_files enable row level security;
+alter table public.nodus_notes enable row level security;
+alter table public.nodus_databases enable row level security;
+alter table public.nodus_database_rows enable row level security;
+alter table public.nodus_database_views enable row level security;
+
+-- Personal BYOB policies (replace with auth.uid() rules if multi-user Auth is enabled)
 drop policy if exists "nodus_byob_all" on public.nodus_files;
-create policy "nodus_byob_all"
-  on public.nodus_files
-  for all
-  using (true)
-  with check (true);
+create policy "nodus_byob_all" on public.nodus_files for all using (true) with check (true);
+
+drop policy if exists "nodus_notes_all" on public.nodus_notes;
+create policy "nodus_notes_all" on public.nodus_notes for all using (true) with check (true);
+
+drop policy if exists "nodus_databases_all" on public.nodus_databases;
+create policy "nodus_databases_all" on public.nodus_databases for all using (true) with check (true);
+
+drop policy if exists "nodus_database_rows_all" on public.nodus_database_rows;
+create policy "nodus_database_rows_all" on public.nodus_database_rows for all using (true) with check (true);
+
+drop policy if exists "nodus_database_views_all" on public.nodus_database_views;
+create policy "nodus_database_views_all" on public.nodus_database_views for all using (true) with check (true);
 
 insert into storage.buckets (id, name, public)
 values ('nodus-attachments', 'nodus-attachments', false)
@@ -54,7 +126,52 @@ export interface SupabaseConnectionCheckResult {
   ok: boolean;
   tableReady: boolean;
   bucketReady: boolean;
+  structuredTablesReady: boolean;
   message: string;
+}
+
+export interface StructuredSupabaseSnapshot {
+  notes: Array<{
+    id: string;
+    path: string;
+    title: string;
+    body_md: string;
+    tags: string[];
+    aliases: string[];
+    icon: string | null;
+    frontmatter: Record<string, unknown>;
+    content_hash: string;
+    created_at: string;
+    updated_at: string;
+  }>;
+  databases: Array<{
+    id: string;
+    name: string;
+    properties: unknown[];
+    updated_at: string;
+  }>;
+  rows: Array<{
+    database_id: string;
+    note_id: string;
+    values: Record<string, unknown>;
+    updated_at: string;
+  }>;
+  views: Array<{
+    id: string;
+    database_id: string;
+    name: string;
+    layout: string;
+    config: Record<string, unknown>;
+    sort_order: number;
+    updated_at: string;
+  }>;
+}
+
+export interface StructuredSupabaseSyncCounts {
+  notes: number;
+  databases: number;
+  rows: number;
+  views: number;
 }
 
 interface SupabaseFileRow {
@@ -156,9 +273,13 @@ export class SupabaseStorageProvider implements VaultStorageProvider {
     };
   }
 
-  private restUrl(query?: URLSearchParams): string {
-    const base = `${this.baseUrl}/rest/v1/${encodeURIComponent(this.tableName)}`;
+  private tableUrl(table: string, query?: URLSearchParams): string {
+    const base = `${this.baseUrl}/rest/v1/${encodeURIComponent(table)}`;
     return query && query.size > 0 ? `${base}?${query.toString()}` : base;
+  }
+
+  private restUrl(query?: URLSearchParams): string {
+    return this.tableUrl(this.tableName, query);
   }
 
   private storageObjectUrl(objectPath: string): string {
@@ -214,6 +335,7 @@ export class SupabaseStorageProvider implements VaultStorageProvider {
         ok: false,
         tableReady: false,
         bucketReady: false,
+        structuredTablesReady: false,
         message: error instanceof Error ? error.message : 'Failed to query nodus_files table.',
       };
     }
@@ -233,12 +355,26 @@ export class SupabaseStorageProvider implements VaultStorageProvider {
       bucketReady = false;
     }
 
+    let structuredTablesReady = false;
+    try {
+      await this.requestJson<Array<{ id: string }>>(
+        this.tableUrl('nodus_databases', new URLSearchParams({ select: 'id', workspace_id: `eq.${this.workspaceId}`, limit: '1' })),
+        { method: 'GET', headers: this.headers() },
+      );
+      structuredTablesReady = true;
+    } catch {
+      structuredTablesReady = false;
+    }
+
     return {
       ok: tableReady && bucketReady,
       tableReady,
       bucketReady,
+      structuredTablesReady,
       message: tableReady && bucketReady
-        ? `Connected to ${this.baseUrl} (workspace "${this.workspaceId}").`
+        ? structuredTablesReady
+          ? `Connected to ${this.baseUrl} (workspace "${this.workspaceId}", Notion tables ready).`
+          : `Connected to ${this.baseUrl} (workspace "${this.workspaceId}"). Re-run SQL Setup to enable structured Notion tables.`
         : tableReady
           ? `Connected to table "${this.tableName}", but bucket "${this.bucketName}" could not be listed (run setup SQL to create the bucket/policy).`
           : `Could not reach table "${this.tableName}".`,
@@ -497,5 +633,98 @@ export class SupabaseStorageProvider implements VaultStorageProvider {
         { path: normalized },
       );
     }
+  }
+
+  /**
+   * Mirrors normalized pages, database schemas, typed rows, and saved views
+   * into the Notion-style Supabase Postgres tables (`nodus_notes`,
+   * `nodus_databases`, `nodus_database_rows`, `nodus_database_views`).
+   * Returns `null` cleanly if structured tables have not been provisioned yet.
+   */
+  async syncStructuredSnapshot(snapshot: StructuredSupabaseSnapshot): Promise<StructuredSupabaseSyncCounts | null> {
+    const probe = await this.fetchFn(
+      this.tableUrl('nodus_databases', new URLSearchParams({ select: 'id', workspace_id: `eq.${this.workspaceId}`, limit: '1' })),
+      { method: 'GET', headers: this.headers() },
+    ).catch(() => null);
+    if (!probe || !probe.ok) {
+      return null;
+    }
+
+    const replaceWorkspaceTable = async (
+      table: string,
+      records: Array<Record<string, unknown>>,
+      onConflict: string,
+    ) => {
+      await this.requestJson<unknown>(
+        this.tableUrl(table, new URLSearchParams({ workspace_id: `eq.${this.workspaceId}` })),
+        { method: 'DELETE', headers: this.headers() },
+      );
+      if (records.length === 0) return;
+      await this.requestJson<unknown>(
+        this.tableUrl(table, new URLSearchParams({ on_conflict: onConflict })),
+        {
+          method: 'POST',
+          headers: this.headers({
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates',
+          }),
+          body: JSON.stringify(records),
+        },
+      );
+    };
+
+    // Delete child tables before parent tables (foreign keys cascade too), then insert parents first.
+    await this.requestJson<unknown>(
+      this.tableUrl('nodus_database_views', new URLSearchParams({ workspace_id: `eq.${this.workspaceId}` })),
+      { method: 'DELETE', headers: this.headers() },
+    );
+    await this.requestJson<unknown>(
+      this.tableUrl('nodus_database_rows', new URLSearchParams({ workspace_id: `eq.${this.workspaceId}` })),
+      { method: 'DELETE', headers: this.headers() },
+    );
+
+    await replaceWorkspaceTable(
+      'nodus_notes',
+      snapshot.notes.map((n) => ({ workspace_id: this.workspaceId, ...n })),
+      'workspace_id,id',
+    );
+    await replaceWorkspaceTable(
+      'nodus_databases',
+      snapshot.databases.map((d) => ({ workspace_id: this.workspaceId, ...d })),
+      'workspace_id,id',
+    );
+    if (snapshot.rows.length > 0) {
+      await this.requestJson<unknown>(
+        this.tableUrl('nodus_database_rows', new URLSearchParams({ on_conflict: 'workspace_id,database_id,note_id' })),
+        {
+          method: 'POST',
+          headers: this.headers({
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates',
+          }),
+          body: JSON.stringify(snapshot.rows.map((r) => ({ workspace_id: this.workspaceId, ...r }))),
+        },
+      );
+    }
+    if (snapshot.views.length > 0) {
+      await this.requestJson<unknown>(
+        this.tableUrl('nodus_database_views', new URLSearchParams({ on_conflict: 'workspace_id,id' })),
+        {
+          method: 'POST',
+          headers: this.headers({
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates',
+          }),
+          body: JSON.stringify(snapshot.views.map((v) => ({ workspace_id: this.workspaceId, ...v }))),
+        },
+      );
+    }
+
+    return {
+      notes: snapshot.notes.length,
+      databases: snapshot.databases.length,
+      rows: snapshot.rows.length,
+      views: snapshot.views.length,
+    };
   }
 }

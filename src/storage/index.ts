@@ -54,6 +54,8 @@ export {
   normalizeSupabaseUrl,
   type SupabaseConnectionCheckResult,
   type SupabaseStorageProviderOptions,
+  type StructuredSupabaseSnapshot,
+  type StructuredSupabaseSyncCounts,
 } from './supabase-provider.js';
 export {
   deleteByobConfig,

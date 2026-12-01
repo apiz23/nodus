@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { attachmentMarkdown, relativeAttachmentPath } from './attachmentMarkdown.js';
 import { markdownReferencesPath } from '../../../src/links/markdown-paths.js';
+import { usePdfBlobUrl } from './usePdfBlobUrl.js';
 
 export function AttachmentBrowser({ open, onOpenChange, notePath, noteBody, onInsert }: {
   open: boolean;
@@ -29,6 +30,11 @@ export function AttachmentBrowser({ open, onOpenChange, notePath, noteBody, onIn
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
+  const {
+    blobUrl: pdfBlobUrl,
+    loading: pdfBlobLoading,
+    error: pdfBlobError,
+  } = usePdfBlobUrl(previewing?.contentType === 'application/pdf' ? previewing.path : null);
 
   const refresh = useCallback(async () => {
     setError('');
@@ -132,7 +138,15 @@ export function AttachmentBrowser({ open, onOpenChange, notePath, noteBody, onIn
           <DialogTitle>{previewing?.name ?? 'Document preview'}</DialogTitle>
           <DialogDescription>{previewing?.contentType === 'application/pdf' ? 'PDF preview' : 'Text extracted from this Word document.'}</DialogDescription>
         </DialogHeader>
-        {previewing?.contentType === 'application/pdf' ? <iframe className="min-h-0 flex-1 rounded-md border bg-background" src={api.attachmentUrl(previewing.path)} title={`Preview of ${previewing.name}`} /> : previewLoading ? <p role="status" className="p-6 text-center text-sm text-muted-foreground">Preparing document preview…</p> : previewError ? <p role="alert" className="p-4 text-sm text-destructive">{previewError}</p> : <ScrollArea className="min-h-0 flex-1 rounded-md border p-4"><pre className="whitespace-pre-wrap break-words font-sans text-sm leading-6">{previewText || 'This document contains no readable text.'}</pre></ScrollArea>}
+        {previewing?.contentType === 'application/pdf' ? (
+          pdfBlobError ? (
+            <p role="alert" className="p-4 text-sm text-destructive">{pdfBlobError}</p>
+          ) : pdfBlobLoading || pdfBlobUrl === null ? (
+            <p role="status" className="p-6 text-center text-sm text-muted-foreground">Loading PDF preview…</p>
+          ) : (
+            <iframe className="min-h-0 flex-1 rounded-md border bg-background" src={pdfBlobUrl} title={`Preview of ${previewing.name}`} />
+          )
+        ) : previewLoading ? <p role="status" className="p-6 text-center text-sm text-muted-foreground">Preparing document preview…</p> : previewError ? <p role="alert" className="p-4 text-sm text-destructive">{previewError}</p> : <ScrollArea className="min-h-0 flex-1 rounded-md border p-4"><pre className="whitespace-pre-wrap break-words font-sans text-sm leading-6">{previewText || 'This document contains no readable text.'}</pre></ScrollArea>}
         <DialogFooter><Button type="button" variant="outline" onClick={() => setPreviewing(null)}>Close preview</Button></DialogFooter>
       </DialogContent>
     </Dialog>
