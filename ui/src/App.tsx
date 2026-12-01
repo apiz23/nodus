@@ -976,6 +976,7 @@ export default function App() {
       setSidebarOpen(false);
       await refreshNotes(true);
       if (request !== noteRequestRef.current) return;
+      setNoteLoading(false);
       setSelectedNoteId(note.id);
       setActiveNote(note);
       baseNoteRef.current = note;

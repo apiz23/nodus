@@ -9,6 +9,7 @@ import {
   type DecorationSet,
   type ViewUpdate,
 } from '@codemirror/view';
+import { liveTable } from './liveTable.js';
 import { taskList } from './taskList.js';
 import { wikiLinks } from './wikiLinks.js';
 
@@ -227,6 +228,7 @@ export function liveMarkdown(options: LiveMarkdownOptions = {}): Extension {
       decorations: (value) => value.decorations,
     }),
     taskList(),
+    liveTable(),
     EditorView.baseTheme({
       '.cm-hidden': { display: 'none' },
       '.cm-heading': { fontWeight: 600, lineHeight: 1.3, letterSpacing: '-0.015em' },

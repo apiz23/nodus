@@ -92,8 +92,8 @@ export const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     description: '2-column Markdown table',
     keywords: ['table', 'grid', 'columns'],
     kind: 'snippet',
-    snippet: '| Column 1 | Column 2 |\n| --- | --- |\n|  |  |',
-    cursorOffset: 2,
+    snippet: '| Column 1 | Column 2 |\n| --- | --- |\n|  |  |\n',
+    cursorOffset: '| Column 1 | Column 2 |\n| --- | --- |\n|  |  |\n'.length,
   },
   {
     id: 'code',
