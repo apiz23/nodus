@@ -292,7 +292,10 @@ describe('copy journal platform support', () => {
     expect(() => assertCopyJournalDurabilitySupported('win32')).toThrow(/Windows/);
   });
 
-  it('still surfaces existing journal evidence on Windows instead of calling it unsupported', async () => {
+  // The Windows branch below simulates a non-Windows filesystem using POSIX
+  // permission bits. On a real Windows host those bits cannot be created, so
+  // the simulation is only meaningful on POSIX platforms.
+  it.skipIf(process.platform === 'win32')('still surfaces existing journal evidence on Windows instead of calling it unsupported', async () => {
     const { root } = await tempRoot('nodus-copy-platform-read-');
     await createIdentityOnlyJournal(root);
     await withPlatform('win32', async () => {

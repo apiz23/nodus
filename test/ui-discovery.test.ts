@@ -60,6 +60,7 @@ describe('knowledge discovery API', () => {
       } finally {
         server.closeAllConnections();
         await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+        await middleware.dispose();
       }
     });
   });

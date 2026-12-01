@@ -49,6 +49,7 @@ describe('local graph API', () => {
       } finally {
         server.closeAllConnections();
         await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+        await middleware.dispose();
       }
     });
   });
@@ -72,7 +73,7 @@ describe('local graph API', () => {
         await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
         const address = server.address();
         if (!address || typeof address === 'string') throw new Error('No server');
-        return { server, base: `http://127.0.0.1:${address.port}` };
+        return { server, base: `http://127.0.0.1:${address.port}`, dispose: () => middleware.dispose() };
       };
       const first = await start(firstRoot);
       const second = await start(secondRoot);
@@ -85,6 +86,7 @@ describe('local graph API', () => {
       } finally {
         first.server.closeAllConnections(); second.server.closeAllConnections();
         await Promise.all([first, second].map(({ server }) => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()))));
+        await Promise.all([first.dispose(), second.dispose()]);
       }
     });
   });
