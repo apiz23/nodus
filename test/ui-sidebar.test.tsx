@@ -53,7 +53,10 @@ function renderSidebar(
     searchError = null,
     sectionOrder = DEFAULT_WORKSPACE_PREFERENCES.sidebar.order,
     hiddenSections = [],
-  }: { notes?: UiNoteSummary[]; folders?: string[]; selectedId?: string | null; collapsed?: boolean; open?: boolean; folderError?: string | null; folderNavigation?: { path: string | null; sequence: number }; searchError?: string | null; sectionOrder?: readonly (typeof DEFAULT_WORKSPACE_PREFERENCES.sidebar.order)[number][]; hiddenSections?: readonly (typeof DEFAULT_WORKSPACE_PREFERENCES.sidebar.order)[number][] } = {},
+    statusOverride = status,
+    syncChanges,
+    dirtyNoteId = null,
+  }: { notes?: UiNoteSummary[]; folders?: string[]; selectedId?: string | null; collapsed?: boolean; open?: boolean; folderError?: string | null; folderNavigation?: { path: string | null; sequence: number }; searchError?: string | null; sectionOrder?: readonly (typeof DEFAULT_WORKSPACE_PREFERENCES.sidebar.order)[number][]; hiddenSections?: readonly (typeof DEFAULT_WORKSPACE_PREFERENCES.sidebar.order)[number][]; statusOverride?: UiVaultStatus; syncChanges?: readonly { path: string; kind: 'modified' | 'added' | 'deleted' }[]; dirtyNoteId?: string | null } = {},
 ): string {
   return renderToStaticMarkup(
     createElement(
@@ -73,7 +76,7 @@ function renderSidebar(
         onDeleteFolder: async () => [],
         onFolderMutation: () => {},
         creating: false,
-        status,
+        status: statusOverride,
         theme: 'light',
         onToggleTheme: () => {},
         sidebarSectionOrder: sectionOrder,
@@ -101,6 +104,8 @@ function renderSidebar(
         onOpenGuide: () => {},
         switchingVault: false,
         navigationLocked: false,
+        syncChanges,
+        dirtyNoteId,
       }),
     ),
   );
@@ -216,11 +221,13 @@ describe('Sidebar note tree visibility across main sections', () => {
     }
   });
 
-  it('shows a real current-vault switcher with a shortened path and menu trigger', () => {
+  it('renders the logo beside the unified vault and storage-mode menu trigger', () => {
     const markup = renderSidebar('notes');
     expect(markup).toContain('Vault menu: Nodus');
-    expect(markup).toContain('…/Documents/Journal');
+    expect(markup).toContain('Local workspace');
+    expect(markup).toContain('title="/Users/alex/Documents/Journal"');
     expect(markup).toContain('aria-haspopup="menu"');
+    expect(markup).toContain('<svg');
   });
 
   it('renders a compact desktop rail without removing mobile drawer content', () => {
@@ -307,5 +314,83 @@ describe('breadcrumb folder navigation in the sidebar', () => {
 
     expect(markup).not.toContain('aria-current="location"');
     expect(markup).toContain('aria-label="Beta note (beta.md)"');
+  });
+});
+
+describe('Supabase sync change indicators', () => {
+  const onlineStatus = (pendingChanges?: UiVaultStatus['sync']['pendingChanges']): UiVaultStatus => ({
+    ...status,
+    sync: {
+      status: 'connected',
+      label: 'BYOB Supabase configured',
+      detail: 'Configured for https://demo.supabase.co (workspace "team").',
+      lastSyncAt: '2026-12-01T08:00:00Z',
+      trackedCount: 2,
+      ...(pendingChanges === undefined ? {} : { pendingChanges }),
+    },
+  });
+
+  it('shows a clickable pending-change counter with a Git-style summary', () => {
+    const markup = renderSidebar('notes', {
+      statusOverride: onlineStatus({
+        modified: 1,
+        added: 1,
+        deleted: 0,
+        total: 2,
+        changes: [
+          { path: 'notes/alpha.md', kind: 'modified' },
+          { path: 'notes/beta.md', kind: 'added' },
+        ],
+      }),
+    });
+    expect(markup).toContain('aria-label="2 local sync changes"');
+    expect(markup).toContain('title="Local changes not yet synced to Supabase"');
+  });
+
+  it('shows a Synced badge once every tracked file matches the snapshot', () => {
+    const markup = renderSidebar('notes', {
+      statusOverride: onlineStatus({ modified: 0, added: 0, deleted: 0, total: 0, changes: [] }),
+    });
+    expect(markup).toContain('>Synced<');
+    expect(markup).not.toContain('local sync change');
+  });
+
+  it('marks note rows with M and U codes from the status payload', () => {
+    const markup = renderSidebar('notes', {
+      statusOverride: onlineStatus({
+        modified: 1,
+        added: 1,
+        deleted: 0,
+        total: 2,
+        changes: [
+          { path: 'notes/alpha.md', kind: 'modified' },
+          { path: 'notes/beta.md', kind: 'added' },
+        ],
+      }),
+    });
+    expect(markup).toContain('aria-label="Alpha note (alpha.md), Modified locally — not yet synced to Supabase"');
+    expect(markup).toContain('aria-label="Beta note (beta.md), New local file — not yet synced to Supabase"');
+    expect(markup).toMatch(/text-\[10px\][^>]*>M</);
+    expect(markup).toMatch(/text-\[10px\][^>]*>U</);
+  });
+
+  it('uses explicitly supplied sync changes and marks unsaved drafts', () => {
+    const markup = renderSidebar('notes', {
+      syncChanges: [{ path: 'notes/alpha.md', kind: 'added' }],
+      dirtyNoteId: 'id-beta',
+    });
+    expect(markup).toContain('aria-label="Alpha note (alpha.md), New local file — not yet synced to Supabase"');
+    expect(markup).toContain('aria-label="Beta note (beta.md), unsaved draft"');
+    expect(markup).toContain('Unsaved draft — press Ctrl/Cmd+S to save');
+  });
+
+  it('flags ancestor folders that contain unsynced changes', () => {
+    const markup = renderSidebar('notes', {
+      notes: [note('id-alpha', 'Alpha note', 'notes/projects/alpha.md')],
+      folders: ['notes/projects'],
+      syncChanges: [{ path: 'notes/projects/alpha.md', kind: 'added' }],
+    });
+    expect(markup).toContain('aria-label="projects, 1 page, contains unsynced changes"');
+    expect(markup).toContain('New local file — not yet synced to Supabase');
   });
 });

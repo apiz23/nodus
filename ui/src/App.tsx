@@ -50,7 +50,7 @@ const SmartOrganizationView = lazy(() => import('./SmartOrganizationView').then(
 const TasksView = lazy(() => import('./TasksView').then((module) => ({ default: module.TasksView })));
 import { VaultOnboarding } from './VaultOnboarding';
 import { useNoteSearch } from './useNoteSearch';
-import { scheduleAutosave } from './scheduleAutosave';
+import { scheduleAutosave, shouldPauseAutosave } from './scheduleAutosave';
 import { saveResultDisposition } from './saveResultDisposition';
 import { IndexedDbDraftJournal, type DraftRecoveryEntry, type DraftJournal } from './draftRecoveryJournal';
 import type { SaveState, View } from './types';
@@ -71,6 +71,7 @@ import {
   clearWorkspacePreferences,
   loadWorkspacePreferences,
   makeWorkspacePreset,
+  nextEditorLayoutPreferences,
   readWorkspaceTheme,
   restoreWorkspacePreset,
   saveGlobalTheme,
@@ -330,7 +331,7 @@ export default function App() {
   }
 
   function setEditorLayout(layout: EditorLayout): void {
-    updateWorkspacePreferences((current) => ({ ...current, editor: { ...current.editor, layout } }));
+    updateWorkspacePreferences((current) => nextEditorLayoutPreferences(current, layout));
   }
 
   function setEditorMode(mode: 'live' | 'source'): void {
@@ -1087,6 +1088,7 @@ export default function App() {
       }
       await refreshNotes(true);
       setBacklinksRevision((value) => value + 1);
+      void refreshStatus();
     } catch (error) {
       if (savedRequest !== noteRequestRef.current || activeNoteRef.current?.id !== savedNoteId) return;
       setSaveState('error');
@@ -1184,10 +1186,12 @@ export default function App() {
     }
   }
 
+  const autosavePaused = shouldPauseAutosave(status?.sync?.status);
+
   useEffect(() => {
-    if (!dirty || propertyMutationBusy || tagMutationBusy || noteLoading || activeNote === null || saveState !== 'idle' || noteConflict?.noteId === activeNote.id) return undefined;
+    if (autosavePaused || !dirty || propertyMutationBusy || tagMutationBusy || noteLoading || activeNote === null || saveState !== 'idle' || noteConflict?.noteId === activeNote.id) return undefined;
     return scheduleAutosave(() => void saveNote());
-  }, [activeNote, dirty, tagMutationBusy, propertyMutationBusy, draftBody, draftIcon, draftTitle, iconTouched, noteLoading, noteConflict, saveCompletion, saveState, draftBaseHash]);
+  }, [autosavePaused, activeNote, dirty, tagMutationBusy, propertyMutationBusy, draftBody, draftIcon, draftTitle, iconTouched, noteLoading, noteConflict, saveCompletion, saveState, draftBaseHash]);
 
   async function retryConflictRead(): Promise<void> {
     const conflict = noteConflictRef.current;
@@ -1359,6 +1363,7 @@ export default function App() {
       setRecoveryEntries([]);
       await refreshNotes(true);
       setBacklinksRevision((value) => value + 1);
+      void refreshStatus();
     } catch (error) {
       if (noteRequest === noteRequestRef.current && activeNoteRef.current?.id === conflict.noteId) {
         setNoteConflict({ ...conflict, loading: false, error: `Could not create the separate draft note: ${messageOf(error)}` });
@@ -1565,6 +1570,7 @@ export default function App() {
       setModal(null);
       await refreshNotes(true);
       setBacklinksRevision((value) => value + 1);
+      void refreshStatus();
     } catch (error) {
       setModalError(messageOf(error));
     } finally {
@@ -1956,6 +1962,8 @@ export default function App() {
           onSwitchStorageMode={(mode) => { void handleSwitchStorageMode(mode); }}
           onSyncNow={() => { void handleSyncNow(); }}
           syncingNow={syncingNow}
+          syncChanges={status?.sync?.pendingChanges?.changes}
+          dirtyNoteId={dirty ? activeNote?.id ?? null : null}
         />
         </ResizablePanel>
       )}
@@ -2124,6 +2132,7 @@ export default function App() {
               body={draftBody}
               dirty={dirty}
               saveState={saveState}
+              autosavePaused={autosavePaused}
               error={editorError}
               tagMutationBusy={tagMutationBusy}
               tagMutationDisabled={dirty || saveState === 'saving' || tagMutationBusy || propertyMutationBusy || noteConflict?.noteId === activeNote?.id || externalChange?.id === activeNote?.id || vaultSwitching}
@@ -2305,6 +2314,7 @@ export default function App() {
                 if (created && selectCreated) setSelectedDatabaseId(database.id);
               }}
               onOpenNote={(id) => void openNoteById(id)}
+              onVaultUpdated={() => void refreshStatus()}
               sidebarCollapsed={sidebarCollapsed}
               onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
               openAutomationsRequest={automationsRequest}

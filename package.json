@@ -29,6 +29,7 @@
     "test:database-views": "node scripts/database-views-smoke.mjs",
     "test:mobile": "node scripts/phase32-mobile-smoke.mjs",
     "test:import-export": "node scripts/workspace-customization-smoke.mjs",
+    "test:notion-parity": "node scripts/notion-parity-smoke.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.ui.json --noEmit"
   },
   "dependencies": {

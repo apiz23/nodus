@@ -439,6 +439,54 @@ try {
   assert.equal(await page.getByRole('button', { name: 'Reset widths', exact: true }).count(), 0);
   assert.deepEqual(await visibleColumnIds(), expectedListColumnOrder, 'List column order changed when switching views');
   await page.keyboard.press('Escape');
+
+  // Notion-style row open modes: Sheet is the default, Dialog switches inside the
+  // peek menu, and Full screen keeps the original full-page navigation.
+  const openRowsIn = page.getByRole('combobox', { name: 'Open database rows in', exact: true });
+  await openRowsIn.waitFor();
+  assert.equal((await openRowsIn.textContent()).trim(), 'Side peek (Sheet)', 'Database rows should open in the side sheet by default');
+
+  await page.getByRole('button', { name: alpha.title, exact: true }).click();
+  const sheetPeek = page.locator('[role="dialog"][aria-label="Note side peek"]');
+  await sheetPeek.waitFor();
+  assert.equal(await page.getByRole('textbox', { name: 'Note title', exact: true }).count(), 0, 'Side peek must not replace the full note editor');
+  await sheetPeek.getByRole('button', { name: 'Edit Status in peek', exact: true }).click();
+  await sheetPeek.getByRole('button', { name: 'Status in peek', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: 'Done', exact: true }).click();
+  await sheetPeek.locator('dd').getByRole('button', { name: 'Save', exact: true }).click();
+  await sheetPeek.locator('dd').getByText('Done', { exact: true }).waitFor();
+  // Restore the original status so later board/calendar expectations stay stable.
+  await sheetPeek.getByRole('button', { name: 'Edit Status in peek', exact: true }).click();
+  await sheetPeek.getByRole('button', { name: 'Status in peek', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: 'Ready', exact: true }).click();
+  await sheetPeek.locator('dd').getByRole('button', { name: 'Save', exact: true }).click();
+  await sheetPeek.locator('dd').getByText('Ready', { exact: true }).waitFor();
+  await page.waitForTimeout(750);
+
+  await sheetPeek.getByRole('button', { name: 'Peek options', exact: true }).click();
+  await page.getByRole('menuitemradio', { name: 'Center peek (Dialog)', exact: true }).click();
+  const dialogPeek = page.locator('[role="dialog"][aria-label="Note dialog peek"]');
+  await dialogPeek.waitFor();
+  assert.equal(await sheetPeek.count(), 0, 'Switching to Center peek should replace the side sheet');
+  await dialogPeek.getByRole('button', { name: 'Edit Estimate in peek', exact: true }).click();
+  await dialogPeek.getByRole('spinbutton', { name: 'Estimate in peek', exact: true }).fill('7');
+  await dialogPeek.locator('dd').getByRole('button', { name: 'Save', exact: true }).click();
+  await dialogPeek.locator('dd').getByText('7', { exact: true }).waitFor();
+  await page.waitForTimeout(750);
+
+  await dialogPeek.getByRole('button', { name: 'Peek options', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Open full screen', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Note title', exact: true }).waitFor();
+  assert.equal(await page.getByRole('textbox', { name: 'Note title', exact: true }).inputValue(), alpha.title);
+  assert.equal(await page.locator('[role="dialog"][aria-label="Note dialog peek"]').count(), 0);
+  await page.getByRole('button', { name: 'Databases', exact: true }).click();
+  await page.getByRole('heading', { name: 'View tests', exact: true }).waitFor();
+  await page.getByRole('button', { name: /View tests/ }).click();
+  await controls.getByRole('combobox', { name: 'View', exact: true }).waitFor();
+  await openRowsIn.click();
+  await page.getByRole('option', { name: 'Full screen (Page)', exact: true }).click();
+  assert.equal((await openRowsIn.textContent()).trim(), 'Full screen (Page)', 'Choosing Full screen should update the shared preference');
+
   await page.getByRole('button', { name: alpha.title, exact: true }).click();
   await page.getByRole('textbox', { name: 'Note title', exact: true }).waitFor();
   await page.getByRole('button', { name: 'Databases', exact: true }).click();

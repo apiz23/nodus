@@ -94,7 +94,7 @@ export function AttachmentBrowser({ open, onOpenChange, notePath, noteBody, onIn
 
   return <>
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[85dvh] w-[min(42rem,calc(100vw-2rem))] max-w-none flex-col gap-3">
+      <DialogContent className="flex max-h-[85dvh] w-[min(42rem,calc(100vw-2rem))] max-w-none flex-col gap-3 sm:max-w-none">
         <DialogHeader>
           <DialogTitle>Attachments</DialogTitle>
           <DialogDescription>Files are stored in this vault and referenced by portable relative Markdown paths. Images, PDF, Word documents, and UTF-8 text up to 10 MiB are supported.</DialogDescription>
@@ -133,7 +133,7 @@ export function AttachmentBrowser({ open, onOpenChange, notePath, noteBody, onIn
       </DialogContent>
     </Dialog>
     <Dialog open={previewing !== null} onOpenChange={(value) => { if (!value) setPreviewing(null); }}>
-      <DialogContent className="flex h-[min(80dvh,60rem)] w-[min(64rem,calc(100vw-2rem))] max-w-none flex-col gap-3">
+      <DialogContent className="flex h-[min(80dvh,60rem)] w-[min(64rem,calc(100vw-2rem))] max-w-none flex-col gap-3 sm:max-w-none">
         <DialogHeader>
           <DialogTitle>{previewing?.name ?? 'Document preview'}</DialogTitle>
           <DialogDescription>{previewing?.contentType === 'application/pdf' ? 'PDF preview' : 'Text extracted from this Word document.'}</DialogDescription>

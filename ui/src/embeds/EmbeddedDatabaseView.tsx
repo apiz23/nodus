@@ -1,11 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Database, RefreshCw, TriangleAlert } from 'lucide-react';
 import type { DatabaseView } from '../../../src/database/database-view';
 import type { Property } from '../../../src/database/schema';
-import type { UiDatabaseRow } from '../../../src/ui-server/dto';
+import type { LinkableNote } from '../../../src/links/wikilink';
+import type { UiDatabase, UiDatabaseRow } from '../../../src/ui-server/dto';
 import { projectCalendarEvents } from '../../../src/calendar/events';
 import { selectDatabaseRows } from '@/database-table';
+import { DatabaseOpenModeControl } from '@/DatabaseOpenModeControl';
+import {
+  opensDatabaseRowFullPage,
+  peekContainerForMode,
+  useDatabaseOpenMode,
+  type PeekContainerMode,
+} from '@/databaseOpenMode';
 import { formatPropertyValue } from '@/property-value-format';
 import { CalendarView, GalleryView, KanbanView, ListView } from '@/DatabaseLayouts';
 import { Badge } from '@/components/ui/badge';
@@ -16,6 +24,10 @@ import { resolveEmbedLayout, type EmbedLayout } from './embedLayout';
 import { EMBED_BOARD_CARD_LIMIT, EMBED_BOARD_COLUMN_LIMIT, EMBED_GALLERY_CARD_LIMIT, EMBED_UNDATED_LIMIT } from './embedLimits';
 import { viewDataService } from './viewDataService';
 
+const NotePeekSheet = lazy(() =>
+  import('../NotePeekSheet').then((module) => ({ default: module.NotePeekSheet })),
+);
+
 const VIRTUALIZE_AFTER = 50;
 const ROW_HEIGHT = 38;
 
@@ -24,6 +36,7 @@ type LoadState =
   | { status: 'error'; message: string; detail: string | null }
   | {
       status: 'ready';
+      database: UiDatabase;
       databaseName: string;
       view: DatabaseView;
       layout: EmbedLayout;
@@ -36,6 +49,7 @@ interface Props {
   spec: NodusViewSpec;
   onOpenNote: (id: string) => void;
   vaultIdentity?: string;
+  notes?: readonly LinkableNote[];
 }
 
 function messageOf(reason: unknown): string {
@@ -166,9 +180,11 @@ export function EmbeddedBody({ layout, rows, properties, height, databaseId, onO
   }
 }
 
-export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '' }: Props) {
+export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '', notes = [] }: Props) {
   const [reload, setReload] = useState(0);
   const [state, setState] = useState<LoadState>({ status: 'loading' });
+  const [openMode, setOpenMode] = useDatabaseOpenMode();
+  const [peekState, setPeekState] = useState<{ noteId: string; mode: PeekContainerMode } | null>(null);
 
   useEffect(() => viewDataService.subscribe((databaseId) => {
     if (databaseId === null || databaseId === spec.databaseId) setReload((value) => value + 1);
@@ -205,6 +221,7 @@ export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '' }: Props) 
           : database.properties;
         setState({
           status: 'ready',
+          database,
           databaseName: database.name,
           view: saved.view,
           layout: resolveEmbedLayout(saved.view, database.properties),
@@ -219,6 +236,14 @@ export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '' }: Props) 
     })();
     return () => { active = false; };
   }, [spec.databaseId, spec.viewId, spec.filters, reload, vaultIdentity]);
+
+  function openEmbeddedRow(noteId: string): void {
+    if (opensDatabaseRowFullPage(openMode)) {
+      onOpenNote(noteId);
+      return;
+    }
+    setPeekState({ noteId, mode: peekContainerForMode(openMode) });
+  }
 
   const specLabel = useMemo(() => `database ${spec.databaseId.slice(0, 8)}… / view ${spec.viewId.slice(0, 8)}…`, [spec.databaseId, spec.viewId]);
 
@@ -256,8 +281,11 @@ export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '' }: Props) 
         <Badge variant="outline" className="capitalize">{state.layout.kind === 'unsupported' ? state.layout.requested : state.layout.kind}</Badge>
         {spec.filters && spec.filters.length > 0 ? <Badge variant="outline">{spec.filters.length} inline {spec.filters.length === 1 ? 'filter' : 'filters'}</Badge> : null}
         {state.layout.kind === 'kanban' || state.layout.kind === 'gallery' ? <Badge variant="outline" title="Renders a bounded preview; open the database for every record.">Experimental preview</Badge> : null}
-        <Badge variant="secondary" className="ml-auto tabular-nums">{state.total} {state.total === 1 ? 'row' : 'rows'}</Badge>
-        <Badge variant="outline">Read-only</Badge>
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <DatabaseOpenModeControl compact value={openMode} onChange={setOpenMode} ariaLabel={`Open ${state.databaseName} rows in`} />
+          <Badge variant="secondary" className="tabular-nums">{state.total} {state.total === 1 ? 'row' : 'rows'}</Badge>
+          <Badge variant="outline">Read-only</Badge>
+        </div>
       </header>
       <EmbeddedBody
         layout={state.layout}
@@ -265,10 +293,32 @@ export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '' }: Props) 
         properties={state.properties}
         height={spec.height}
         databaseId={spec.databaseId}
-        onOpenNote={onOpenNote}
+        onOpenNote={openEmbeddedRow}
       />
       {state.total > VIRTUALIZE_AFTER && state.layout.kind === 'table' ? (
         <p className="border-t px-3 py-1.5 text-[11px] text-muted-foreground">Virtualised table: {state.total} rows, rendered on scroll.</p>
+      ) : null}
+      {peekState !== null ? (
+        <Suspense fallback={null}>
+          <NotePeekSheet
+            noteId={peekState.noteId}
+            mode={peekState.mode}
+            onModeChange={(next) => {
+              setPeekState((current) => current === null ? current : { ...current, mode: next });
+              setOpenMode(next);
+            }}
+            database={state.database}
+            row={state.rows.find((item) => item.noteId === peekState.noteId) ?? null}
+            notes={notes}
+            vaultIdentity={vaultIdentity}
+            onClose={() => setPeekState(null)}
+            onOpenFullPage={(id) => onOpenNote(id)}
+            onRowChanged={() => {
+              viewDataService.invalidateDatabase(spec.databaseId);
+              setReload((value) => value + 1);
+            }}
+          />
+        </Suspense>
       ) : null}
     </section>
   );

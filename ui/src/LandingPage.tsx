@@ -433,7 +433,7 @@ function Hero({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> }) {
       </div>
 
       <div className="nl-hero-content">
-        <p className="nl-hero-note"><span className="nl-dot" aria-hidden="true" />Local-first · No account required</p>
+        <p className="nl-hero-note"><span className="nl-dot" aria-hidden="true" />Local-first · Optional BYO-Supabase sync · No Nodus account</p>
         <h1 id="landing-hero-title" className="nl-hero-title" aria-label="Your local workspace for notes and projects.">
           <span className="nl-title-line">
             <span>Your local <span className="nl-selection">workspace<SelectionHandles /></span></span>
@@ -441,8 +441,8 @@ function Hero({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> }) {
           <span className="nl-title-line nl-title-line--sub"><span>for notes <em>and</em> projects.</span></span>
         </h1>
         <p className="nl-hero-sub">
-          Write in Markdown, connect your research, and shape flexible databases around the work.
-          The vault stays on your disk — readable, portable, and yours.
+          Write in live Markdown with interactive tables, connect Project Hubs and databases with Sheet,
+          Dialog, or full-screen views, and sync to your own Supabase when you choose.
         </p>
         <div className="nl-hero-actions">
           <Button asChild className="nl-cta h-12">
@@ -458,7 +458,7 @@ function Hero({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> }) {
             </a>
           </Button>
         </div>
-        <p className="nl-hero-meta">Plain Markdown · Portable databases · Your workspace stays yours.</p>
+        <p className="nl-hero-meta">Plain Markdown · Sheet / Dialog / Full-screen DBs · Optional BYO-Supabase sync</p>
         <div className="nl-mobile-preview">
           <EditorFigure compact />
           <figcaption>An example local workspace. Every row still opens a Markdown note.</figcaption>
@@ -495,8 +495,8 @@ function Capabilities() {
             </div>
             <h3 className="nl-cap-title">Write in Markdown. Keep the links.</h3>
             <p className="nl-cap-copy">
-              Notes are plain Markdown with YAML frontmatter and stable IDs. Open them anywhere;
-              Nodus adds backlinks, search, and a local graph.
+              Live Markdown with Notion-style interactive tables, split view, PDF/Word previews, YAML
+              frontmatter, backlinks, search, and a local graph.
             </p>
             <div className="nl-cap-visual">
               <div className="nl-mock">
@@ -515,8 +515,8 @@ function Capabilities() {
             </div>
             <h3 className="nl-cap-title">Structure without a cage.</h3>
             <p className="nl-cap-copy">
-              Turn notes into databases with typed properties, saved views, relations, and rollups.
-              Every row still opens the Markdown note behind it.
+              Turn notes into databases with formulas, relations, rollups, and saved embeds. Open any record
+              in a right Sheet, centered Dialog, or Full screen.
             </p>
             <div className="nl-cap-visual">
               <div className="nl-mock">
@@ -539,10 +539,10 @@ function Capabilities() {
               <span className="nl-cap-num">03 / KEEP</span>
               <span className="nl-cap-icon"><FolderOpen className="size-4" aria-hidden="true" /></span>
             </div>
-            <h3 className="nl-cap-title">Yours, on disk.</h3>
+            <h3 className="nl-cap-title">Yours, on disk — sync when you choose.</h3>
             <p className="nl-cap-copy">
-              Local vaults, verified backups, portable export. Your work stays usable offline,
-              with no account standing between you and the folder.
+              Local vaults, verified backups, and portable export stay offline-ready. Connect your own Supabase
+              for Postgres + Storage sync with Git-style change tracking and manual-save mode.
             </p>
             <div className="nl-cap-visual">
               <div className="nl-mock">
@@ -733,7 +733,7 @@ const railCards: RailCard[] = [
   {
     number: '01',
     title: 'Notes that stay readable.',
-    copy: 'Markdown bodies, YAML frontmatter, tags, aliases, and stable IDs. Open the vault in any editor.',
+    copy: 'Live Markdown bodies, interactive tables, split full-width mode, PDF/DOCX previews, tags, and stable IDs.',
     icon: FileText,
     tone: 'paper',
     visual: 'note',
@@ -741,7 +741,7 @@ const railCards: RailCard[] = [
   {
     number: '02',
     title: 'Links that come back.',
-    copy: 'Wiki links, backlinks, full-text search, and a local graph. Follow the thread without leaving the vault.',
+    copy: 'Wiki links, backlinks, Cmd+K quick capture, weekly digests, full-text search, and a local graph.',
     icon: Link2,
     tone: 'ink',
     visual: 'graph',
@@ -749,7 +749,7 @@ const railCards: RailCard[] = [
   {
     number: '03',
     title: 'Databases made of notes.',
-    copy: 'Typed properties and relations layered over Markdown. The record is the note; the database is the view.',
+    copy: 'Typed properties, formulas, relations, and rollups. Peek records in a Sheet, Dialog, or Full screen.',
     icon: Database,
     tone: 'paper',
     visual: 'table',
@@ -757,7 +757,7 @@ const railCards: RailCard[] = [
   {
     number: '04',
     title: 'Views that match the work.',
-    copy: 'Table, list, gallery, kanban, and calendar. Save the filters and properties each project needs.',
+    copy: 'Table, list, gallery, kanban, calendar, Project Hubs, and Today dashboard layered over Markdown.',
     icon: Columns3,
     tone: 'warm',
     visual: 'views',
@@ -765,15 +765,15 @@ const railCards: RailCard[] = [
   {
     number: '05',
     title: 'Tasks from the writing.',
-    copy: 'A derived dashboard reads tasks from your notes. Completion writes back to the Markdown source.',
+    copy: 'Derived Today and Project Hub boards read checklists from notes and write completion back cleanly.',
     icon: ListChecks,
     tone: 'paper',
     visual: 'tasks',
   },
   {
     number: '06',
-    title: 'Backups you can prove.',
-    copy: 'Verified backup and restore, portable export, and a vault you can move with the filesystem.',
+    title: 'Backups & BYO-Supabase.',
+    copy: 'Verified backup and restore, portable export, plus two-way Supabase sync with Git-style M/U/D badges.',
     icon: Archive,
     tone: 'ink',
     visual: 'backup',
@@ -889,11 +889,11 @@ function ModuleRail() {
 const values = [
   'Plain Markdown',
   'Local by default',
-  'No account required',
+  'Sheet · Dialog · Full screen',
+  'Optional BYO-Supabase',
   'Apache-2.0',
   'No telemetry',
-  'Portable databases',
-  'Offline editing',
+  'Git-style sync diff',
   'Files you own',
 ];
 
@@ -934,11 +934,11 @@ function FilesSection() {
             <div className="nl-files-facts">
               <div className="nl-fact">
                 <h3><CheckCircle2 className="size-3.5 text-success" aria-hidden="true" />Available today</h3>
-                <p>Local vaults, Markdown editing, verified backups, and portable database views.</p>
+                <p>Local vaults, interactive tables, Sheet/Dialog/Full-screen database views, Project Hubs, verified backups, and BYO-Supabase sync with Git-style change indicators.</p>
               </div>
               <div className="nl-fact nl-fact--planned">
                 <h3><HardDrive className="size-3.5 text-muted-foreground" aria-hidden="true" />Planned, not shipped</h3>
-                <p>Cloud workspaces and team collaboration are not included. Optional relay pairing stays explicit and experimental.</p>
+                <p>Real-time multiplayer collaboration, hosted team workspaces, and cloud syncing for inline note images.</p>
               </div>
             </div>
 
@@ -1045,13 +1045,13 @@ function LandingFooter() {
               A note, a project, a new way to organize your thinking. Start in Nodus and keep your files close.
             </p>
             <div className="nl-footer-actions">
-              <Button asChild className="nl-footer-action h-12 focus-visible:ring-background focus-visible:ring-offset-2 focus-visible:ring-offset-[#1b1a18]">
+              <Button asChild className="nl-footer-action h-12 focus-visible:ring-background focus-visible:ring-offset-2 focus-visible:ring-offset-[#1c2b3d]">
                 <a href={WORKSPACE_PATH}>
                   Open your workspace
                   <ArrowRight data-icon="inline-end" aria-hidden="true" />
                 </a>
               </Button>
-              <Button asChild variant="outline" className="nl-footer-ghost h-12 focus-visible:ring-background focus-visible:ring-offset-2 focus-visible:ring-offset-[#1b1a18]">
+              <Button asChild variant="outline" className="nl-footer-ghost h-12 focus-visible:ring-background focus-visible:ring-offset-2 focus-visible:ring-offset-[#1c2b3d]">
                 <a href={GITHUB_URL} target="_blank" rel="noreferrer">
                   <GithubMark data-icon="inline-start" />
                   Explore the repository

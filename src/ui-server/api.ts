@@ -32,6 +32,7 @@ import {
   deleteByobConfig,
   ensureDailyNote,
   exportVault as exportPortableVault,
+  inspectByobLocalChanges,
   previewRestore,
   readByobConfig,
   readByobSyncState,
@@ -637,12 +638,16 @@ export function createLocalApiMiddleware(
         readByobConfig(vault.root).catch(() => null),
         readByobSyncState(vault.root),
       ]);
+      const pendingChanges = config !== null || Object.keys(state.files).length > 0
+        ? await inspectByobLocalChanges(vault.root, state).catch(() => undefined)
+        : undefined;
       const payload: UiByobSyncStatusResponse = {
         configured: config !== null && config.enabled,
         config: toPublicByobConfig(config),
         lastSyncAt: state.lastSyncAt,
         trackedCount: Object.keys(state.files).length,
         setupSql: SUPABASE_BYOB_SETUP_SQL,
+        ...(pendingChanges === undefined ? {} : { pendingChanges }),
       };
       return sendJson(res, 200, payload);
     }
@@ -670,12 +675,14 @@ export function createLocalApiMiddleware(
         ...(body.enabled === undefined ? {} : { enabled: body.enabled }),
       });
       const state = await readByobSyncState(vault.root);
+      const pendingChanges = await inspectByobLocalChanges(vault.root, state).catch(() => undefined);
       return sendJson(res, 200, {
         configured: saved.enabled,
         config: toPublicByobConfig(saved),
         lastSyncAt: state.lastSyncAt,
         trackedCount: Object.keys(state.files).length,
         setupSql: SUPABASE_BYOB_SETUP_SQL,
+        ...(pendingChanges === undefined ? {} : { pendingChanges }),
       } satisfies UiByobSyncStatusResponse);
     }
 
@@ -1670,6 +1677,10 @@ async function buildStatus(vault: FileSystemVault): Promise<UiVaultStatus> {
     readByobConfig(vault.root).catch(() => null),
     readByobSyncState(vault.root),
   ]);
+  const trackedCount = Object.keys(byobState.files).length;
+  const pendingChanges = byobConfig !== null || trackedCount > 0
+    ? await inspectByobLocalChanges(vault.root, byobState).catch(() => undefined)
+    : undefined;
   const sync: UiVaultStatus['sync'] = byobConfig && byobConfig.enabled
     ? {
       status: 'connected',
@@ -1677,12 +1688,22 @@ async function buildStatus(vault: FileSystemVault): Promise<UiVaultStatus> {
       detail: byobState.lastSyncAt
         ? `Configured for ${byobConfig.supabaseUrl} (workspace "${byobConfig.workspaceId}"). Last synced ${byobState.lastSyncAt}.`
         : `Configured for ${byobConfig.supabaseUrl} (workspace "${byobConfig.workspaceId}"). Ready to sync.`,
+      lastSyncAt: byobState.lastSyncAt,
+      trackedCount,
+      ...(pendingChanges === undefined ? {} : { pendingChanges }),
     }
     : {
       status: 'not-connected',
       label: 'Not connected',
       detail:
         'Not connected to a relay. An experimental Phase 4 sync client exists but is not wired into the UI; this workspace is local only.',
+      ...(byobConfig !== null || trackedCount > 0
+        ? {
+          lastSyncAt: byobState.lastSyncAt,
+          trackedCount,
+          ...(pendingChanges === undefined ? {} : { pendingChanges }),
+        }
+        : {}),
     };
 
   return {

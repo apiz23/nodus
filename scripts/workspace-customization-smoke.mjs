@@ -37,6 +37,10 @@ try {
   await editor.waitFor();
   const source = page.locator('.cm-content');
   await editor.fill('# Workspace note\n\nA changed draft that survives layout changes.');
+  const setRenderMode = async (name) => {
+    await page.getByRole('combobox', { name: 'Markdown rendering mode', exact: true }).click();
+    await page.getByRole('option', { name, exact: true }).click();
+  };
 
   const recoveryOperationId = '33333333-3333-4333-8333-333333333333';
   await page.route('**/api/import/operations', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ operations: [{ operationId: recoveryOperationId, state: 'recovery-required', startedAt: new Date().toISOString(), updatedAt: new Date().toISOString(), resources: [{ kind: 'note', id: 'recovery-note', path: 'notes/recovery.md', decision: 'add', publication: 'published' }] }] }) }));
@@ -59,7 +63,9 @@ try {
   await page.getByRole('button', { name: 'Undo Research', exact: true }).waitFor();
   await page.getByRole('button', { name: 'All notes', exact: true }).click();
   await note.click();
-  await page.getByRole('button', { name: 'Split', exact: true }).waitFor();
+  const renderingMode = page.getByRole('combobox', { name: 'Markdown rendering mode', exact: true });
+  await renderingMode.waitFor();
+  assert.equal((await renderingMode.textContent()).trim(), 'Split');
   const previewPanel = page.getByRole('article', { name: 'Markdown preview', exact: true });
   const previewXBeforeResize = (await previewPanel.boundingBox()).x;
   const splitHandle = page.getByRole('separator', { name: 'Resize editor and preview', exact: true });
@@ -67,10 +73,10 @@ try {
   await splitHandle.press('ArrowRight');
   await page.waitForFunction((previous) => document.querySelector('article[aria-label="Markdown preview"]')?.getBoundingClientRect().x > previous, previewXBeforeResize);
   assert((await source.innerText()).includes('A changed draft that survives layout changes'), 'The editor draft remains mounted in split layout');
-  await page.getByRole('button', { name: 'Preview', exact: true }).click();
+  await setRenderMode('Preview');
   await page.waitForTimeout(700);
   assert((await page.locator('article[aria-label="Markdown preview"]').innerText()).includes('A changed draft that survives layout changes'), 'Preview renders the current draft');
-  await page.getByRole('button', { name: 'Source', exact: true }).click();
+  await setRenderMode('Source');
   assert((await source.innerText()).includes('A changed draft that survives layout changes'), 'Preview/source switching preserves the same draft');
 
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
@@ -101,6 +107,7 @@ try {
   const mobileMode = page.getByRole('combobox', { name: 'Markdown rendering mode', exact: true });
   await mobileMode.click();
   await page.getByRole('option', { name: 'Split', exact: true }).click();
+  assert.equal((await mobileMode.textContent()).trim(), 'Split');
   const splitPanels = await page.waitForFunction(() => {
     const editorPanel = document.querySelector('#note-editor-panel')?.getBoundingClientRect();
     const previewPanel = document.querySelector('#note-preview-panel')?.getBoundingClientRect();

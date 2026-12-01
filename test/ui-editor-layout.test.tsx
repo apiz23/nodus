@@ -11,7 +11,7 @@ import {
   type FolderNavigationCommand,
 } from '@/breadcrumbNavigation';
 import { folderBreadcrumbSegments, toDisplayFolderPath, toDisplayPath, withFolderAncestors } from '@/folderPaths';
-import { DEFAULT_WORKSPACE_PREFERENCES } from '../ui/src/workspacePreferences.js';
+import { DEFAULT_WORKSPACE_PREFERENCES, nextEditorLayoutPreferences } from '../ui/src/workspacePreferences.js';
 
 const note: UiNote = {
   id: '6f1c2a9e-3b7d-4c8e-9f0a-1d2e3f4a5b6c',
@@ -27,7 +27,11 @@ const note: UiNote = {
   metadataKeys: [],
 };
 
-function render(fullWidth: boolean, currentNote: UiNote = note): string {
+function render(
+  fullWidth: boolean,
+  currentNote: UiNote = note,
+  overrides: { dirty?: boolean; saveState?: 'idle' | 'saving' | 'saved' | 'error'; autosavePaused?: boolean } = {},
+): string {
   const notes: UiNoteSummary[] = [];
   return renderToStaticMarkup(
     createElement(
@@ -41,8 +45,9 @@ function render(fullWidth: boolean, currentNote: UiNote = note): string {
         loading: false,
         title: currentNote.title,
         body: currentNote.body,
-        dirty: false,
-        saveState: 'saved',
+        dirty: overrides.dirty ?? false,
+        saveState: overrides.saveState ?? 'saved',
+        autosavePaused: overrides.autosavePaused ?? false,
         error: null,
         focusMode: false,
         fullWidth,
@@ -83,19 +88,44 @@ function render(fullWidth: boolean, currentNote: UiNote = note): string {
 }
 
 describe('editor layout and title field', () => {
-  it('renders the accessible width toggle and preserves the comfortable measure by default', () => {
+  it('renders the Notion-style note actions menu and preserves the comfortable measure by default', () => {
     const markup = render(false);
-    expect(markup).toContain('aria-label="Use full editor width"');
+    expect(markup).toContain('aria-label="Note actions"');
+    // Width, focus, connections, and page information moved into the `...` menu.
+    expect(markup).not.toContain('aria-label="Use full editor width"');
+    expect(markup).not.toContain('aria-label="Use comfortable editor width"');
     expect(markup).toContain('max-w-[43rem]');
-    expect(markup).toContain('aria-pressed="false"');
   });
 
   it('removes the width cap in full writing mode while keeping responsive padding', () => {
     const markup = render(true);
-    expect(markup).toContain('aria-label="Use comfortable editor width"');
     expect(markup).toContain('max-w-none');
     expect(markup).toContain('lg:px-12');
-    expect(markup).toContain('aria-pressed="true"');
+  });
+
+  it('renders one compact Markdown rendering select instead of inline mode buttons', () => {
+    const markup = render(false);
+    expect(markup.match(/aria-label="Markdown rendering mode"/g)).toHaveLength(1);
+    expect(markup).toMatch(/role="combobox"[^>]*aria-label="Markdown rendering mode"|aria-label="Markdown rendering mode"[^>]*role="combobox"/);
+    expect(markup).not.toContain('aria-label="Use full editor width"');
+  });
+
+  it('keeps outline inline and shows manual-save guidance while Supabase autosave is paused', () => {
+    const markup = render(false, note, { dirty: true, saveState: 'idle', autosavePaused: true });
+    expect(markup).toContain('aria-label="Document outline"');
+    expect(markup).toContain('Unsaved · Manual save');
+    expect(markup).not.toContain('>Unsaved<');
+    const clean = render(false, note, { dirty: false, saveState: 'idle', autosavePaused: true });
+    expect(clean).toContain('Manual save');
+    const local = render(false, note, { dirty: true, saveState: 'idle' });
+    expect(local).toContain('>Unsaved<');
+  });
+
+  it('promotes the editor to full width when Split is selected', () => {
+    const comfortable = { ...DEFAULT_WORKSPACE_PREFERENCES, editor: { ...DEFAULT_WORKSPACE_PREFERENCES.editor, width: 'comfortable' as const } };
+    expect(nextEditorLayoutPreferences(comfortable, 'split').editor).toEqual({ ...comfortable.editor, layout: 'split', width: 'full' });
+    expect(nextEditorLayoutPreferences(comfortable, 'live').editor).toEqual({ ...comfortable.editor, layout: 'live', width: 'comfortable' });
+    expect(nextEditorLayoutPreferences({ ...comfortable, editor: { ...comfortable.editor, width: 'full' } }, 'preview').editor.width).toBe('full');
   });
 
   it('keeps the title large and truncates overflow at the editor width', () => {
