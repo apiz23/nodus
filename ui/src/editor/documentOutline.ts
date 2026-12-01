@@ -53,10 +53,14 @@ export function uniqueHeadingId(text: string, used: Map<string, number>): string
   return id;
 }
 
-export function extractDocumentOutline(state: EditorState, tree: SyntaxTree = syntaxTree(state)): DocumentHeading[] {
+export function extractDocumentOutline(state: EditorState, tree?: SyntaxTree): DocumentHeading[] {
+  // Callers that already hold a complete tree (for example the outline plugin)
+  // can pass it in. Otherwise finish any lazily scheduled parse first so the
+  // outline never silently drops headings from a partially parsed document.
+  const parsed = tree ?? ensureSyntaxTree(state, state.doc.length, 100) ?? syntaxTree(state);
   const used = new Map<string, number>();
   const headings: DocumentHeading[] = [];
-  tree.iterate({
+  parsed.iterate({
     enter(node) {
       const match = /^(?:ATX|Setext)Heading([1-6])$/.exec(node.name);
       if (!match) return;

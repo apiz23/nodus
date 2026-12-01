@@ -10,13 +10,13 @@ const NOW = '2026-10-25T12:00:00Z';
 const LATER = '2026-10-26T12:00:00Z';
 const NOTE_ID = '11111111-1111-4111-8111-111111111111';
 
-async function startApi(vaultPath: string): Promise<{ server: Server; base: string }> {
+async function startApi(vaultPath: string): Promise<{ server: Server; base: string; dispose: () => Promise<void> }> {
   const middleware = createLocalApiMiddleware({ vaultPath, now: () => LATER });
   const server = createServer((req, res) => middleware(req, res, () => { res.statusCode = 404; res.end('not found'); }));
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   if (typeof address !== 'object' || address === null) throw new Error('No test port');
-  return { server, base: `http://127.0.0.1:${address.port}` };
+  return { server, base: `http://127.0.0.1:${address.port}`, dispose: () => middleware.dispose() };
 }
 
 async function json<T>(base: string, path: string, method = 'GET', body?: unknown): Promise<{ status: number; body: T }> {
@@ -35,6 +35,7 @@ async function withApi(fn: (base: string, vault: FileSystemVault) => Promise<voi
     finally {
       started.server.closeAllConnections();
       await new Promise<void>((resolve, reject) => started.server.close((error) => error ? reject(error) : resolve()));
+      await started.dispose();
     }
   });
 }
