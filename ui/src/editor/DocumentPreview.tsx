@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { api } from '../api';
+import { usePdfBlobUrl } from './usePdfBlobUrl';
 
 /** Inline HTML/iframe preview for PDF attachments and extracted text preview for Word documents. */
 export function DocumentPreview({ path, name }: { path: string; name: string }) {
   const word = name.toLowerCase().endsWith('.docx');
   const [body, setBody] = useState<string | null>(null);
   const [error, setError] = useState(false);
+  const { blobUrl, loading: pdfLoading, error: pdfError } = usePdfBlobUrl(word ? null : path);
 
   useEffect(() => {
     if (!word) return;
@@ -46,18 +48,28 @@ export function DocumentPreview({ path, name }: { path: string; name: string }) 
       <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
         <span>Embedded HTML PDF preview</span>
         <Button asChild size="xs" variant="outline">
-          <a href={attachmentHref} target="_blank" rel="noopener noreferrer">
+          <a href={blobUrl ?? attachmentHref} target="_blank" rel="noopener noreferrer">
             <ExternalLink data-icon="inline-start" />
             Open PDF in new tab
           </a>
         </Button>
       </div>
-      <iframe
-        key={path}
-        title={`Preview of ${name}`}
-        src={attachmentHref}
-        className="min-h-[28rem] w-full flex-1 rounded-md border bg-background"
-      />
+      {pdfError !== null ? (
+        <div role="alert" className="rounded-md border p-4 text-sm text-destructive">
+          {pdfError}
+        </div>
+      ) : pdfLoading || blobUrl === null ? (
+        <div role="status" className="flex min-h-[28rem] flex-1 items-center justify-center rounded-md border bg-muted/20 text-sm text-muted-foreground">
+          Loading PDF preview…
+        </div>
+      ) : (
+        <iframe
+          key={path}
+          title={`Preview of ${name}`}
+          src={blobUrl}
+          className="min-h-[28rem] w-full flex-1 rounded-md border bg-background"
+        />
+      )}
     </div>
   );
 }

@@ -131,6 +131,7 @@ export default function App() {
   const [databasesError, setDatabasesError] = useState<string | null>(null);
   const [selectedDatabaseId, setSelectedDatabaseId] = useState<string | null>(null);
   const [selectedProject, setSelectedProject] = useState<string | null>(null);
+  const [syncingNow, setSyncingNow] = useState(false);
 
   const [query, setQuery] = useState('');
   const [searchRevision, setSearchRevision] = useState(0);
@@ -1796,6 +1797,59 @@ export default function App() {
     );
   }
 
+  async function handleSyncNow(): Promise<void> {
+    if (syncingNow) return;
+    setSyncingNow(true);
+    try {
+      const result = await api.runByobSync({ mode: 'two-way' });
+      await Promise.all([refreshNotes(true), refreshDatabases(), refreshStatus()]);
+      setSearchRevision((value) => value + 1);
+      setBacklinksRevision((value) => value + 1);
+      if (result.conflicts.length > 0) {
+        setView('settings');
+      }
+    } catch {
+      setView('settings');
+    } finally {
+      setSyncingNow(false);
+    }
+  }
+
+  async function handleSwitchStorageMode(mode: 'local' | 'online'): Promise<void> {
+    if (syncingNow) return;
+    setSidebarOpen(false);
+    if (mode === 'local') {
+      try {
+        await api.saveByobSync({ enabled: false });
+        await refreshStatus();
+      } catch {
+        setView('settings');
+      }
+      return;
+    }
+
+    setSyncingNow(true);
+    try {
+      const current = await api.byobSyncStatus();
+      if (!current.config) {
+        setView('settings');
+        return;
+      }
+      await api.saveByobSync({ enabled: true });
+      const result = await api.runByobSync({ mode: 'two-way' });
+      await Promise.all([refreshNotes(true), refreshDatabases(), refreshStatus()]);
+      setSearchRevision((value) => value + 1);
+      setBacklinksRevision((value) => value + 1);
+      if (result.conflicts.length > 0) {
+        setView('settings');
+      }
+    } catch {
+      setView('settings');
+    } finally {
+      setSyncingNow(false);
+    }
+  }
+
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
       <a
@@ -1898,6 +1952,9 @@ export default function App() {
             setView('projects');
             setSidebarOpen(false);
           }}
+          onSwitchStorageMode={(mode) => { void handleSwitchStorageMode(mode); }}
+          onSyncNow={() => { void handleSyncNow(); }}
+          syncingNow={syncingNow}
         />
         </ResizablePanel>
       )}

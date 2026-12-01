@@ -283,17 +283,33 @@ export function ByobSyncSection({
           {busyAction === 'test' ? <Loader2 data-icon="inline-start" className="animate-spin" /> : null}
           {busyAction === 'test' ? 'Testing…' : 'Test Connection'}
         </Button>
-        {configured ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={busyAction !== null}
-            onClick={() => void handleDisconnect()}
-          >
-            <Trash2 data-icon="inline-start" />
-            Disconnect
-          </Button>
+        {byobStatus?.config ? (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busyAction !== null}
+              onClick={() => void runBusy('save', () => api.saveByobSync({ enabled: !configured })).then((saved) => {
+                if (saved) {
+                  setByobStatus(saved);
+                  onVaultSyncChange();
+                }
+              })}
+            >
+              {configured ? 'Pause (Local Mode)' : 'Resume Online Mode'}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={busyAction !== null}
+              onClick={() => void handleDisconnect()}
+            >
+              <Trash2 data-icon="inline-start" />
+              Disconnect
+            </Button>
+          </>
         ) : null}
       </div>
 

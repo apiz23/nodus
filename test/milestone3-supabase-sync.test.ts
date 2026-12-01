@@ -32,6 +32,7 @@ interface MockRow {
 interface MockSupabase {
   baseUrl: string;
   rows: Map<string, MockRow>;
+  structured: Map<string, Array<Record<string, unknown>>>;
   objects: Map<string, Buffer>;
   close(): Promise<void>;
 }
@@ -50,6 +51,12 @@ async function readBodyBuffer(req: IncomingMessage): Promise<Buffer> {
 
 async function startMockSupabase(expectedKey = 'sb_anon_secret_test_key_1234'): Promise<MockSupabase> {
   const rows = new Map<string, MockRow>();
+  const structured = new Map<string, Array<Record<string, unknown>>>([
+    ['nodus_notes', []],
+    ['nodus_databases', []],
+    ['nodus_database_rows', []],
+    ['nodus_database_views', []],
+  ]);
   const objects = new Map<string, Buffer>();
 
   const handler = async (req: IncomingMessage, res: ServerResponse) => {
@@ -128,6 +135,36 @@ async function startMockSupabase(expectedKey = 'sb_anon_secret_test_key_1234'): 
       }
     }
 
+    const structuredPrefix = '/rest/v1/';
+    if (url.pathname.startsWith(structuredPrefix)) {
+      const table = decodeURIComponent(url.pathname.slice(structuredPrefix.length));
+      if (structured.has(table)) {
+        const wsFilter = url.searchParams.get('workspace_id')?.replace(/^eq\./, '');
+        if (method === 'GET') {
+          let list = structured.get(table) ?? [];
+          if (wsFilter) list = list.filter((item) => item.workspace_id === wsFilter);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(list));
+          return;
+        }
+        if (method === 'DELETE') {
+          const remaining = (structured.get(table) ?? []).filter((item) => item.workspace_id !== wsFilter);
+          structured.set(table, remaining);
+          res.writeHead(204);
+          res.end();
+          return;
+        }
+        if (method === 'POST') {
+          const incoming = JSON.parse((await readBodyBuffer(req)).toString('utf8')) as Array<Record<string, unknown>> | Record<string, unknown>;
+          const batch = Array.isArray(incoming) ? incoming : [incoming];
+          structured.set(table, [...(structured.get(table) ?? []), ...batch]);
+          res.writeHead(201, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(batch));
+          return;
+        }
+      }
+    }
+
     if (url.pathname === '/storage/v1/object/list/nodus-attachments' && method === 'POST') {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify([]));
@@ -176,6 +213,7 @@ async function startMockSupabase(expectedKey = 'sb_anon_secret_test_key_1234'): 
   return {
     baseUrl: `http://127.0.0.1:${addr.port}`,
     rows,
+    structured,
     objects,
     close: () => new Promise<void>((resolve, reject) => {
       server.closeAllConnections();
@@ -294,9 +332,14 @@ describe('Milestone 3: SupabaseStorageProvider & BYOB sync', () => {
             body: '{}',
           });
           expect(testRes.status).toBe(200);
-          expect(await testRes.json()).toMatchObject({ ok: true, tableReady: true, bucketReady: true });
+          expect(await testRes.json()).toMatchObject({
+            ok: true,
+            tableReady: true,
+            bucketReady: true,
+            structuredTablesReady: true,
+          });
 
-          // 4. Initial two-way sync pushes local note + attachment.
+          // 4. Initial two-way sync pushes local note + attachment + Notion-style structured tables.
           const initialSyncRes = await fetch(`${apiBase}/api/sync/byob/sync`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -307,7 +350,25 @@ describe('Milestone 3: SupabaseStorageProvider & BYOB sync', () => {
           expect(initialSync.pushed).toContain('notes/local-initial.md');
           expect(initialSync.pushed).toContain('attachments/brief.txt');
           expect(initialSync.conflicts).toEqual([]);
+          expect(initialSync.structuredSynced).toMatchObject({ notes: 1, databases: 0, rows: 0, views: 0 });
+          expect(remote.structured.get('nodus_notes')).toHaveLength(1);
           expect(remote.objects.get('team-dev/attachments/brief.txt')?.toString('utf8')).toBe('binary-payload-v1');
+
+          // 4b. Toggle Local-only mode off and back Online without losing stored config.
+          const pauseRes = await fetch(`${apiBase}/api/sync/byob`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: false }),
+          });
+          expect(pauseRes.status).toBe(200);
+          expect((await (await fetch(`${apiBase}/api/status`)).json() as UiVaultStatus).sync.status).toBe('not-connected');
+          const resumeRes = await fetch(`${apiBase}/api/sync/byob`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: true }),
+          });
+          expect(resumeRes.status).toBe(200);
+          expect((await (await fetch(`${apiBase}/api/status`)).json() as UiVaultStatus).sync.status).toBe('connected');
 
           // 5. Simulate concurrent local AND remote edits to trigger 3-way conflict detection.
           const currentLocal = await readFile(join(vaultRoot, 'notes', 'local-initial.md'), 'utf8');

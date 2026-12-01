@@ -556,7 +556,7 @@ export const api = {
     return request<UiByobSyncStatusResponse>('/api/sync/byob');
   },
 
-  saveByobSync(input: { supabaseUrl: string; anonKey?: string; workspaceId?: string; enabled?: boolean }): Promise<UiByobSyncStatusResponse> {
+  saveByobSync(input: { supabaseUrl?: string; anonKey?: string; workspaceId?: string; enabled?: boolean }): Promise<UiByobSyncStatusResponse> {
     return request<UiByobSyncStatusResponse>('/api/sync/byob', {
       method: 'PUT',
       body: jsonBody(input),

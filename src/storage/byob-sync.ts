@@ -1,13 +1,19 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, stat, unlink } from 'node:fs/promises';
 import { join, relative } from 'node:path';
+import { projectNoteProperties } from '../database/note-properties.js';
+import type { DatabaseDefinition } from '../database/schema.js';
+import { readPageIcon } from '../ui-server/page-icon.js';
 import { writeFileAtomic } from './fs/atomic.js';
 import { LocalFsProvider } from './fs/local-provider.js';
+import { FileSystemVault } from './fs/vault.js';
 import { StorageError } from './errors.js';
 import type { FileMeta } from './provider.js';
 import {
   normalizeSupabaseUrl,
   SupabaseStorageProvider,
+  type StructuredSupabaseSnapshot,
+  type StructuredSupabaseSyncCounts,
 } from './supabase-provider.js';
 
 const CONFIG_FORMAT = 'nodus-byob-sync-config';
@@ -59,6 +65,76 @@ export interface ByobSyncResult {
   deletedRemote: string[];
   unchangedCount: number;
   conflicts: ByobSyncConflict[];
+  structuredSynced?: StructuredSupabaseSyncCounts | null;
+}
+
+async function buildStructuredSnapshot(vaultRoot: string, syncedAt: string): Promise<StructuredSupabaseSnapshot> {
+  const vault = await FileSystemVault.open(vaultRoot);
+  try {
+    const [snapshot, viewEntries] = await Promise.all([
+      vault.databaseRowsSnapshot(),
+      vault.listDatabaseViews(),
+    ]);
+    const schemas = new Map<string, DatabaseDefinition>(
+      snapshot.databases.map(({ database }) => [database.id, database]),
+    );
+    const orderByDb = new Map<string, Map<string, number>>();
+    for (const { database } of snapshot.databases) {
+      const order = await vault.readDatabaseViewOrder(database.id);
+      orderByDb.set(database.id, new Map(order.viewIds.map((viewId, index) => [viewId, index])));
+    }
+
+    const notes: StructuredSupabaseSnapshot['notes'] = snapshot.notes.map(({ note, hash }) => ({
+      id: note.id,
+      path: note.path,
+      title: note.title,
+      body_md: note.body,
+      tags: [...note.tags],
+      aliases: [...note.aliases],
+      icon: readPageIcon(note.extraFrontmatter),
+      frontmatter: note.extraFrontmatter,
+      content_hash: hash,
+      created_at: note.createdAt,
+      updated_at: note.updatedAt,
+    }));
+
+    const databases: StructuredSupabaseSnapshot['databases'] = snapshot.databases.map(({ database }) => ({
+      id: database.id,
+      name: database.name,
+      properties: database.properties,
+      updated_at: syncedAt,
+    }));
+
+    const rows: StructuredSupabaseSnapshot['rows'] = [];
+    for (const { note } of snapshot.notes) {
+      const projection = projectNoteProperties(note, schemas);
+      for (const row of projection.rows) {
+        rows.push({
+          database_id: row.databaseId,
+          note_id: row.noteId,
+          values: row.values,
+          updated_at: note.updatedAt,
+        });
+      }
+    }
+
+    const views: StructuredSupabaseSnapshot['views'] = viewEntries.map(({ view }) => {
+      const { id, databaseId, name, type, ...config } = view;
+      return {
+        id,
+        database_id: databaseId,
+        name,
+        layout: type ?? 'table',
+        config,
+        sort_order: orderByDb.get(databaseId)?.get(id) ?? 0,
+        updated_at: syncedAt,
+      };
+    });
+
+    return { notes, databases, rows, views };
+  } finally {
+    vault.dispose();
+  }
 }
 
 function configPathFor(vaultRoot: string): string {
@@ -129,10 +205,16 @@ export async function readByobConfig(vaultRoot: string): Promise<ByobSyncConfig 
 
 export async function saveByobConfig(
   vaultRoot: string,
-  input: { supabaseUrl: string; anonKey?: string; workspaceId?: string; enabled?: boolean },
+  input: { supabaseUrl?: string; anonKey?: string; workspaceId?: string; enabled?: boolean },
 ): Promise<ByobSyncConfig> {
   const existing = await readByobConfig(vaultRoot).catch(() => null);
-  const supabaseUrl = normalizeSupabaseUrl(input.supabaseUrl);
+  const rawUrl = input.supabaseUrl !== undefined && input.supabaseUrl.trim() !== ''
+    ? input.supabaseUrl
+    : (existing?.supabaseUrl ?? '');
+  if (rawUrl.trim() === '') {
+    throw new StorageError('INVALID_INPUT', 'Supabase URL is required.');
+  }
+  const supabaseUrl = normalizeSupabaseUrl(rawUrl);
   const anonKey = input.anonKey !== undefined && input.anonKey.trim() !== ''
     ? input.anonKey.trim()
     : (existing?.anonKey ?? '');
@@ -426,6 +508,12 @@ export async function syncByobVault(
   }
 
   const syncedAt = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  let structuredSynced: StructuredSupabaseSyncCounts | null = null;
+  if (typeof provider.syncStructuredSnapshot === 'function') {
+    const structured = await buildStructuredSnapshot(vaultRoot, syncedAt);
+    structuredSynced = await provider.syncStructuredSnapshot(structured);
+  }
+
   await writeByobSyncState(vaultRoot, {
     lastSyncAt: syncedAt,
     files: nextFilesState,
@@ -440,5 +528,6 @@ export async function syncByobVault(
     deletedRemote,
     unchangedCount,
     conflicts,
+    structuredSynced,
   };
 }
