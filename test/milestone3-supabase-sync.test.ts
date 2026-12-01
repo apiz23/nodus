@@ -1,0 +1,399 @@
+import { createHash } from 'node:crypto';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { createNote } from '../src/domain/note.js';
+import {
+  FileSystemVault,
+  SUPABASE_BYOB_SETUP_SQL,
+  SupabaseStorageProvider,
+  deleteByobConfig,
+  readByobConfig,
+  saveByobConfig,
+  syncByobVault,
+  toPublicByobConfig,
+} from '../src/storage/index.js';
+import type { ByobSyncResult } from '../src/storage/index.js';
+import { StorageError } from '../src/storage/errors.js';
+import { createLocalApiMiddleware } from '../src/ui-server/api.js';
+import type { UiByobSyncStatusResponse, UiVaultStatus } from '../src/ui-server/dto.js';
+import { withTempDir } from './tmp.js';
+
+interface MockRow {
+  workspace_id: string;
+  path: string;
+  content: string;
+  content_hash: string;
+  size: number;
+  updated_at: string;
+}
+
+interface MockSupabase {
+  baseUrl: string;
+  rows: Map<string, MockRow>;
+  objects: Map<string, Buffer>;
+  close(): Promise<void>;
+}
+
+function sha256(data: string | Uint8Array): string {
+  return createHash('sha256').update(data).digest('hex');
+}
+
+async function readBodyBuffer(req: IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) {
+    chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+async function startMockSupabase(expectedKey = 'sb_anon_secret_test_key_1234'): Promise<MockSupabase> {
+  const rows = new Map<string, MockRow>();
+  const objects = new Map<string, Buffer>();
+
+  const handler = async (req: IncomingMessage, res: ServerResponse) => {
+    const auth = req.headers.apikey;
+    if (auth !== expectedKey) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ message: 'Invalid API key' }));
+      return;
+    }
+
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const method = (req.method ?? 'GET').toUpperCase();
+
+    if (url.pathname === '/rest/v1/nodus_files') {
+      const wsFilter = url.searchParams.get('workspace_id')?.replace(/^eq\./, '');
+      const pathFilter = url.searchParams.get('path')?.replace(/^eq\./, '');
+      const hashFilter = url.searchParams.get('content_hash')?.replace(/^eq\./, '');
+      const orFilter = url.searchParams.get('or');
+
+      let prefixFilter: string | null = null;
+      if (orFilter) {
+        const match = /path\.eq\.([^,)]+)/.exec(orFilter);
+        if (match?.[1]) prefixFilter = match[1];
+      }
+
+      if (method === 'GET') {
+        let matched = [...rows.values()];
+        if (wsFilter) matched = matched.filter((r) => r.workspace_id === wsFilter);
+        if (pathFilter) matched = matched.filter((r) => r.path === pathFilter);
+        if (prefixFilter) matched = matched.filter((r) => r.path === prefixFilter || r.path.startsWith(`${prefixFilter}/`));
+        matched.sort((a, b) => a.path.localeCompare(b.path));
+        const limit = Number(url.searchParams.get('limit') ?? '0');
+        if (limit > 0) matched = matched.slice(0, limit);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(matched));
+        return;
+      }
+
+      if (method === 'POST') {
+        const payload = JSON.parse((await readBodyBuffer(req)).toString('utf8')) as MockRow;
+        const key = `${payload.workspace_id}:${payload.path}`;
+        const prefer = String(req.headers.prefer ?? '');
+        if (rows.has(key) && !prefer.includes('resolution=merge-duplicates')) {
+          res.writeHead(409, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ message: 'duplicate key value violates unique constraint' }));
+          return;
+        }
+        rows.set(key, payload);
+        res.writeHead(201, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify([payload]));
+        return;
+      }
+
+      if (method === 'PATCH') {
+        const payload = JSON.parse((await readBodyBuffer(req)).toString('utf8')) as Partial<MockRow>;
+        const key = `${wsFilter}:${pathFilter}`;
+        const existing = rows.get(key);
+        if (!existing || (hashFilter !== undefined && existing.content_hash !== hashFilter)) {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify([]));
+          return;
+        }
+        const updated: MockRow = { ...existing, ...payload };
+        rows.set(key, updated);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify([updated]));
+        return;
+      }
+
+      if (method === 'DELETE') {
+        const key = `${wsFilter}:${pathFilter}`;
+        rows.delete(key);
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+    }
+
+    if (url.pathname === '/storage/v1/object/list/nodus-attachments' && method === 'POST') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([]));
+      return;
+    }
+
+    if (url.pathname.startsWith('/storage/v1/object/nodus-attachments/')) {
+      const objectKey = decodeURIComponent(url.pathname.slice('/storage/v1/object/nodus-attachments/'.length));
+      if (method === 'POST') {
+        const buf = await readBodyBuffer(req);
+        objects.set(objectKey, buf);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ Key: objectKey }));
+        return;
+      }
+      if (method === 'GET') {
+        const buf = objects.get(objectKey);
+        if (!buf) {
+          res.writeHead(404);
+          res.end('Not Found');
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream' });
+        res.end(buf);
+        return;
+      }
+      if (method === 'DELETE') {
+        objects.delete(objectKey);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ message: 'deleted' }));
+        return;
+      }
+    }
+
+    res.writeHead(404);
+    res.end('Not found');
+  };
+
+  const server: Server = createServer((req, res) => {
+    void handler(req, res);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const addr = server.address();
+  if (typeof addr !== 'object' || addr === null) throw new Error('Mock server bind failed');
+
+  return {
+    baseUrl: `http://127.0.0.1:${addr.port}`,
+    rows,
+    objects,
+    close: () => new Promise<void>((resolve, reject) => {
+      server.closeAllConnections();
+      server.close((err) => (err ? reject(err) : resolve()));
+    }),
+  };
+}
+
+describe('Milestone 3: SupabaseStorageProvider & BYOB sync', () => {
+  it('implements VaultStorageProvider CRUD, CAS conflict detection, and attachment storage', async () => {
+    const remote = await startMockSupabase();
+    try {
+      expect(SUPABASE_BYOB_SETUP_SQL).toContain('create table if not exists public.nodus_files');
+      expect(SUPABASE_BYOB_SETUP_SQL).toContain('nodus-attachments');
+
+      const provider = new SupabaseStorageProvider({
+        supabaseUrl: remote.baseUrl,
+        anonKey: 'sb_anon_secret_test_key_1234',
+        workspaceId: 'ws-alpha',
+      });
+
+      const check = await provider.testConnection();
+      expect(check.ok).toBe(true);
+      expect(check.tableReady).toBe(true);
+      expect(check.bucketReady).toBe(true);
+
+      const meta1 = await provider.writeFile('notes/hello.md', '# Hello\n', '');
+      expect(meta1.contentHash).toBe(sha256('# Hello\n'));
+      expect(await provider.exists('notes/hello.md')).toBe(true);
+      expect(await provider.readFile('notes/hello.md')).toBe('# Hello\n');
+
+      // Stale CAS write rejects without overwriting.
+      await expect(provider.writeFile('notes/hello.md', '# Stale\n', '0'.repeat(64))).rejects.toThrowError(StorageError);
+      expect(await provider.readFile('notes/hello.md')).toBe('# Hello\n');
+
+      const meta2 = await provider.writeFile('notes/hello.md', '# Updated\n', meta1.contentHash);
+      expect(meta2.contentHash).toBe(sha256('# Updated\n'));
+
+      await provider.writeFile('databases/tasks.json', '{}');
+      expect((await provider.listFiles('notes')).map((f) => f.path)).toEqual(['notes/hello.md']);
+
+      await provider.deleteFile('notes/hello.md');
+      expect(await provider.exists('notes/hello.md')).toBe(false);
+
+      const binary = new Uint8Array([1, 2, 3, 4, 5]);
+      await provider.uploadAttachment('attachments/sample.bin', binary);
+      expect(Array.from(await provider.downloadAttachment('attachments/sample.bin'))).toEqual([1, 2, 3, 4, 5]);
+      await provider.deleteAttachment('attachments/sample.bin');
+    } finally {
+      await remote.close();
+    }
+  });
+
+  it('performs two-way BYOB sync, 3-way conflict detection, and resolution via loopback API routes', async () => {
+    const remote = await startMockSupabase();
+    try {
+      await withTempDir(async (root) => {
+        const vaultRoot = join(root, 'vault');
+        const vault = await FileSystemVault.open(vaultRoot);
+        try {
+          await vault.createNote(createNote({
+            id: '11111111-1111-4111-8111-111111111111',
+            title: 'Local Initial',
+            path: 'notes/local-initial.md',
+            body: '# Local Initial\n\nBody v1\n',
+            now: '2026-12-01T08:00:00Z',
+          }));
+        } finally {
+          vault.dispose();
+        }
+        await mkdir(join(vaultRoot, 'attachments'), { recursive: true });
+        await writeFile(join(vaultRoot, 'attachments', 'brief.txt'), 'binary-payload-v1');
+
+        const middleware = createLocalApiMiddleware({ vaultPath: vaultRoot });
+        const apiServer = createServer((req, res) => {
+          middleware(req, res, () => {
+            res.statusCode = 404;
+            res.end('not found');
+          });
+        });
+        await new Promise<void>((resolve) => apiServer.listen(0, '127.0.0.1', resolve));
+        const addr = apiServer.address();
+        if (typeof addr !== 'object' || addr === null) throw new Error('API server bind failed');
+        const apiBase = `http://127.0.0.1:${addr.port}`;
+
+        try {
+          // 1. Default status stays honest not-connected before BYOB config is saved.
+          const beforeStatus = await (await fetch(`${apiBase}/api/status`)).json() as UiVaultStatus;
+          expect(beforeStatus.sync.status).toBe('not-connected');
+          expect(beforeStatus.sync.detail).toContain('Phase 4');
+
+          // 2. Save BYOB config cleanly and keep anonKey masked on GET.
+          const saveRes = await fetch(`${apiBase}/api/sync/byob`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              supabaseUrl: remote.baseUrl,
+              anonKey: 'sb_anon_secret_test_key_1234',
+              workspaceId: 'team-dev',
+            }),
+          });
+          expect(saveRes.status).toBe(200);
+          const savedBody = await saveRes.json() as UiByobSyncStatusResponse;
+          expect(savedBody.configured).toBe(true);
+          expect(savedBody.config?.anonKeyPreview).toBe('sb_a…1234');
+          expect(JSON.stringify(savedBody)).not.toContain('sb_anon_secret_test_key_1234');
+
+          const afterStatus = await (await fetch(`${apiBase}/api/status`)).json() as UiVaultStatus;
+          expect(afterStatus.sync.status).toBe('connected');
+          expect(afterStatus.sync.label).toBe('BYOB Supabase configured');
+
+          // 3. Test connection endpoint.
+          const testRes = await fetch(`${apiBase}/api/sync/byob/test`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}',
+          });
+          expect(testRes.status).toBe(200);
+          expect(await testRes.json()).toMatchObject({ ok: true, tableReady: true, bucketReady: true });
+
+          // 4. Initial two-way sync pushes local note + attachment.
+          const initialSyncRes = await fetch(`${apiBase}/api/sync/byob/sync`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: 'two-way' }),
+          });
+          expect(initialSyncRes.status).toBe(200);
+          const initialSync = await initialSyncRes.json() as ByobSyncResult;
+          expect(initialSync.pushed).toContain('notes/local-initial.md');
+          expect(initialSync.pushed).toContain('attachments/brief.txt');
+          expect(initialSync.conflicts).toEqual([]);
+          expect(remote.objects.get('team-dev/attachments/brief.txt')?.toString('utf8')).toBe('binary-payload-v1');
+
+          // 5. Simulate concurrent local AND remote edits to trigger 3-way conflict detection.
+          const currentLocal = await readFile(join(vaultRoot, 'notes', 'local-initial.md'), 'utf8');
+          await writeFile(join(vaultRoot, 'notes', 'local-initial.md'), `${currentLocal}\nLocal edit\n`);
+          const remoteKey = 'team-dev:notes/local-initial.md';
+          const remoteContent = `${currentLocal}\nRemote edit\n`;
+          remote.rows.set(remoteKey, {
+            workspace_id: 'team-dev',
+            path: 'notes/local-initial.md',
+            content: remoteContent,
+            content_hash: sha256(remoteContent),
+            size: Buffer.byteLength(remoteContent, 'utf8'),
+            updated_at: '2026-12-01T09:00:00Z',
+          });
+
+          const conflictRes = await fetch(`${apiBase}/api/sync/byob/sync`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: 'two-way' }),
+          });
+          const conflictBody = await conflictRes.json() as ByobSyncResult;
+          expect(conflictBody.conflicts).toHaveLength(1);
+          expect(conflictBody.conflicts[0]?.path).toBe('notes/local-initial.md');
+
+          // 6. Resolve conflict explicitly keeping remote content cleanly.
+          const resolveRes = await fetch(`${apiBase}/api/sync/byob/sync`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              mode: 'two-way',
+              resolutions: { 'notes/local-initial.md': 'keep-remote' },
+            }),
+          });
+          const resolvedBody = await resolveRes.json() as ByobSyncResult;
+          expect(resolvedBody.conflicts).toEqual([]);
+          expect(resolvedBody.pulled).toContain('notes/local-initial.md');
+          expect(await readFile(join(vaultRoot, 'notes', 'local-initial.md'), 'utf8')).toContain('Remote edit');
+
+          // 7. Disconnect clears config and restores honest local status.
+          const delRes = await fetch(`${apiBase}/api/sync/byob`, { method: 'DELETE' });
+          expect(delRes.status).toBe(200);
+          expect(await readByobConfig(vaultRoot)).toBeNull();
+          const finalStatus = await (await fetch(`${apiBase}/api/status`)).json() as UiVaultStatus;
+          expect(finalStatus.sync.status).toBe('not-connected');
+        } finally {
+          apiServer.closeAllConnections();
+          await new Promise<void>((resolve, reject) => apiServer.close((err) => (err ? reject(err) : resolve())));
+          await middleware.dispose();
+        }
+      });
+    } finally {
+      await remote.close();
+    }
+  });
+
+  it('saves, masks, and clears BYOB config helpers directly', async () => {
+    await withTempDir(async (root) => {
+      const saved = await saveByobConfig(root, {
+        supabaseUrl: 'https://demo-project.supabase.co/',
+        anonKey: 'anon_1234567890_secret',
+        workspaceId: 'personal',
+      });
+      expect(saved.supabaseUrl).toBe('https://demo-project.supabase.co');
+      expect(toPublicByobConfig(saved)?.anonKeyPreview).toBe('anon…cret');
+
+      // Re-saving without anonKey preserves existing secret.
+      const updated = await saveByobConfig(root, {
+        supabaseUrl: 'https://demo-project.supabase.co',
+        workspaceId: 'work',
+      });
+      expect(updated.anonKey).toBe('anon_1234567890_secret');
+      expect(updated.workspaceId).toBe('work');
+
+      // Direct provider invocation via stored config is validated cleanly.
+      await expect(syncByobVault(root, {
+        provider: {
+          listFiles: async () => [],
+          readFile: async () => '',
+          writeFile: async () => ({ path: '', updatedAt: '', contentHash: '', size: 0 }),
+          deleteFile: async () => {},
+          exists: async () => false,
+        } as unknown as SupabaseStorageProvider,
+      })).resolves.toMatchObject({ mode: 'two-way', conflicts: [] });
+
+      await deleteByobConfig(root);
+      expect(await readByobConfig(root)).toBeNull();
+    });
+  });
+});

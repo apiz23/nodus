@@ -1,0 +1,444 @@
+import { createHash } from 'node:crypto';
+import { mkdir, readdir, readFile, stat, unlink } from 'node:fs/promises';
+import { join, relative } from 'node:path';
+import { writeFileAtomic } from './fs/atomic.js';
+import { LocalFsProvider } from './fs/local-provider.js';
+import { StorageError } from './errors.js';
+import type { FileMeta } from './provider.js';
+import {
+  normalizeSupabaseUrl,
+  SupabaseStorageProvider,
+} from './supabase-provider.js';
+
+const CONFIG_FORMAT = 'nodus-byob-sync-config';
+const STATE_FORMAT = 'nodus-byob-sync-state';
+const CONFIG_VERSION = 1;
+const SYNC_TEXT_PREFIXES = ['notes', 'databases', 'database-views', 'templates'] as const;
+const ATTACHMENTS_MANIFEST_PATH = '.nodus/attachments-manifest.json';
+
+export interface ByobSyncConfig {
+  supabaseUrl: string;
+  anonKey: string;
+  workspaceId: string;
+  enabled: boolean;
+}
+
+export interface PublicByobSyncConfig {
+  supabaseUrl: string;
+  workspaceId: string;
+  enabled: boolean;
+  hasAnonKey: boolean;
+  anonKeyPreview: string | null;
+}
+
+export interface ByobSyncFileState {
+  localHash: string;
+  remoteHash: string;
+}
+
+export interface ByobSyncState {
+  lastSyncAt: string | null;
+  files: Record<string, ByobSyncFileState>;
+}
+
+export interface ByobSyncConflict {
+  path: string;
+  localHash: string | null;
+  remoteHash: string | null;
+}
+
+export type ByobSyncMode = 'two-way' | 'push' | 'pull';
+export type ByobConflictResolution = 'keep-local' | 'keep-remote' | 'skip';
+
+export interface ByobSyncResult {
+  mode: ByobSyncMode;
+  syncedAt: string;
+  pushed: string[];
+  pulled: string[];
+  deletedLocal: string[];
+  deletedRemote: string[];
+  unchangedCount: number;
+  conflicts: ByobSyncConflict[];
+}
+
+function configPathFor(vaultRoot: string): string {
+  return join(vaultRoot, '.nodus', 'byob-sync.json');
+}
+
+function statePathFor(vaultRoot: string): string {
+  return join(vaultRoot, '.nodus', 'byob-sync-state.json');
+}
+
+function maskAnonKey(key: string): string | null {
+  const trimmed = key.trim();
+  if (trimmed === '') return null;
+  if (trimmed.length <= 8) return '••••••••';
+  return `${trimmed.slice(0, 4)}…${trimmed.slice(-4)}`;
+}
+
+export function toPublicByobConfig(config: ByobSyncConfig | null): PublicByobSyncConfig | null {
+  if (config === null) return null;
+  return {
+    supabaseUrl: config.supabaseUrl,
+    workspaceId: config.workspaceId,
+    enabled: config.enabled,
+    hasAnonKey: config.anonKey.trim() !== '',
+    anonKeyPreview: maskAnonKey(config.anonKey),
+  };
+}
+
+export async function readByobConfig(vaultRoot: string): Promise<ByobSyncConfig | null> {
+  let raw: string;
+  try {
+    raw = await readFile(configPathFor(vaultRoot), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new StorageError('INVALID_CONTENT', 'Stored BYOB Supabase config is malformed JSON.');
+  }
+
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new StorageError('INVALID_CONTENT', 'Stored BYOB Supabase config is invalid.');
+  }
+  const record = parsed as Record<string, unknown>;
+  if (record.format !== CONFIG_FORMAT || record.version !== CONFIG_VERSION) {
+    throw new StorageError('UNSUPPORTED_VERSION', 'Unsupported BYOB Supabase config version.');
+  }
+  if (
+    typeof record.supabaseUrl !== 'string' ||
+    typeof record.anonKey !== 'string' ||
+    typeof record.workspaceId !== 'string' ||
+    typeof record.enabled !== 'boolean'
+  ) {
+    throw new StorageError('INVALID_CONTENT', 'Stored BYOB Supabase config has invalid fields.');
+  }
+
+  return {
+    supabaseUrl: normalizeSupabaseUrl(record.supabaseUrl),
+    anonKey: record.anonKey,
+    workspaceId: record.workspaceId,
+    enabled: record.enabled,
+  };
+}
+
+export async function saveByobConfig(
+  vaultRoot: string,
+  input: { supabaseUrl: string; anonKey?: string; workspaceId?: string; enabled?: boolean },
+): Promise<ByobSyncConfig> {
+  const existing = await readByobConfig(vaultRoot).catch(() => null);
+  const supabaseUrl = normalizeSupabaseUrl(input.supabaseUrl);
+  const anonKey = input.anonKey !== undefined && input.anonKey.trim() !== ''
+    ? input.anonKey.trim()
+    : (existing?.anonKey ?? '');
+  if (anonKey === '') {
+    throw new StorageError('INVALID_INPUT', 'Supabase anon key is required.');
+  }
+
+  const workspaceId = (input.workspaceId ?? existing?.workspaceId ?? 'default').trim();
+  if (workspaceId === '' || !/^[a-zA-Z0-9._-]+$/.test(workspaceId)) {
+    throw new StorageError('INVALID_INPUT', 'Workspace ID must match /^[a-zA-Z0-9._-]+$/.');
+  }
+
+  const next: ByobSyncConfig = {
+    supabaseUrl,
+    anonKey,
+    workspaceId,
+    enabled: input.enabled ?? true,
+  };
+  await writeFileAtomic(
+    configPathFor(vaultRoot),
+    `${JSON.stringify({ format: CONFIG_FORMAT, version: CONFIG_VERSION, ...next }, null, 2)}\n`,
+  );
+  return next;
+}
+
+export async function deleteByobConfig(vaultRoot: string): Promise<void> {
+  for (const target of [configPathFor(vaultRoot), statePathFor(vaultRoot)]) {
+    try {
+      await unlink(target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+}
+
+export async function readByobSyncState(vaultRoot: string): Promise<ByobSyncState> {
+  let raw: string;
+  try {
+    raw = await readFile(statePathFor(vaultRoot), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { lastSyncAt: null, files: {} };
+    }
+    throw error;
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (parsed?.format !== STATE_FORMAT || parsed?.version !== CONFIG_VERSION || typeof parsed.files !== 'object' || parsed.files === null) {
+      return { lastSyncAt: null, files: {} };
+    }
+    return {
+      lastSyncAt: typeof parsed.lastSyncAt === 'string' ? parsed.lastSyncAt : null,
+      files: parsed.files as Record<string, ByobSyncFileState>,
+    };
+  } catch {
+    return { lastSyncAt: null, files: {} };
+  }
+}
+
+async function writeByobSyncState(vaultRoot: string, state: ByobSyncState): Promise<void> {
+  await writeFileAtomic(
+    statePathFor(vaultRoot),
+    `${JSON.stringify({ format: STATE_FORMAT, version: CONFIG_VERSION, ...state }, null, 2)}\n`,
+  );
+}
+
+function isSyncableTextPath(path: string): boolean {
+  return SYNC_TEXT_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
+}
+
+async function collectLocalTextMap(local: LocalFsProvider): Promise<Map<string, FileMeta>> {
+  const map = new Map<string, FileMeta>();
+  for (const prefix of SYNC_TEXT_PREFIXES) {
+    const files = await local.listFiles(prefix);
+    for (const file of files) {
+      map.set(file.path, file);
+    }
+  }
+  return map;
+}
+
+async function collectLocalAttachments(vaultRoot: string): Promise<Map<string, { size: number; hash: string }>> {
+  const root = join(vaultRoot, 'attachments');
+  const entries = new Map<string, { size: number; hash: string }>();
+
+  async function walk(dir: string): Promise<void> {
+    let list;
+    try {
+      list = await readdir(dir, { withFileTypes: true });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+    for (const item of list) {
+      if (item.name.startsWith('.')) continue;
+      const full = join(dir, item.name);
+      if (item.isDirectory()) {
+        await walk(full);
+      } else if (item.isFile()) {
+        const bytes = await readFile(full);
+        const rel = relative(vaultRoot, full).replace(/\\/g, '/');
+        const info = await stat(full);
+        entries.set(rel, {
+          size: info.size,
+          hash: createHash('sha256').update(bytes).digest('hex'),
+        });
+      }
+    }
+  }
+
+  await walk(root);
+  return entries;
+}
+
+function parseAttachmentsManifest(raw: string): Record<string, string> {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        if (k.startsWith('attachments/') && typeof v === 'string') out[k] = v;
+      }
+      return out;
+    }
+  } catch {
+    // Treat unreadable manifest as empty so local/remote attachments recover cleanly.
+  }
+  return {};
+}
+
+export async function syncByobVault(
+  vaultRoot: string,
+  options?: {
+    mode?: ByobSyncMode;
+    resolutions?: Record<string, ByobConflictResolution>;
+    fetchImpl?: typeof fetch;
+    provider?: SupabaseStorageProvider;
+  },
+): Promise<ByobSyncResult> {
+  const mode: ByobSyncMode = options?.mode ?? 'two-way';
+  const resolutions = options?.resolutions ?? {};
+
+  let provider = options?.provider;
+  if (!provider) {
+    const config = await readByobConfig(vaultRoot);
+    if (!config || !config.enabled) {
+      throw new StorageError('INVALID_INPUT', 'BYOB Supabase sync is not configured or is disabled.');
+    }
+    provider = new SupabaseStorageProvider({
+      supabaseUrl: config.supabaseUrl,
+      anonKey: config.anonKey,
+      workspaceId: config.workspaceId,
+      fetchImpl: options?.fetchImpl,
+    });
+  }
+
+  const local = await LocalFsProvider.open(vaultRoot);
+  const previousState = await readByobSyncState(vaultRoot);
+  const nextFilesState: Record<string, ByobSyncFileState> = {};
+
+  const [localMap, remoteList] = await Promise.all([
+    collectLocalTextMap(local),
+    provider.listFiles(),
+  ]);
+  const remoteMap = new Map<string, FileMeta>();
+  for (const file of remoteList) {
+    if (isSyncableTextPath(file.path)) remoteMap.set(file.path, file);
+  }
+
+  const allPaths = new Set([...localMap.keys(), ...remoteMap.keys(), ...Object.keys(previousState.files).filter(isSyncableTextPath)]);
+  const pushed: string[] = [];
+  const pulled: string[] = [];
+  const deletedLocal: string[] = [];
+  const deletedRemote: string[] = [];
+  const conflicts: ByobSyncConflict[] = [];
+  let unchangedCount = 0;
+
+  const sortedPaths = [...allPaths].sort((a, b) => a.localeCompare(b));
+
+  for (const path of sortedPaths) {
+    const localMeta = localMap.get(path);
+    const remoteMeta = remoteMap.get(path);
+    const base = previousState.files[path];
+
+    const localHash = localMeta?.contentHash ?? null;
+    const remoteHash = remoteMeta?.contentHash ?? null;
+
+    if (localHash === remoteHash) {
+      if (localHash !== null) {
+        nextFilesState[path] = { localHash, remoteHash: localHash };
+        unchangedCount += 1;
+      }
+      continue;
+    }
+
+    const explicitChoice = resolutions[path];
+    let action: 'push' | 'pull' | 'delete-local' | 'delete-remote' | 'conflict' | 'skip';
+
+    if (explicitChoice === 'skip') {
+      action = 'skip';
+    } else if (explicitChoice === 'keep-local' || mode === 'push') {
+      action = localHash === null ? 'delete-remote' : 'push';
+    } else if (explicitChoice === 'keep-remote' || mode === 'pull') {
+      action = remoteHash === null ? 'delete-local' : 'pull';
+    } else if (base === undefined) {
+      if (localHash !== null && remoteHash === null) action = 'push';
+      else if (remoteHash !== null && localHash === null) action = 'pull';
+      else action = 'conflict';
+    } else {
+      const localChanged = localHash !== base.localHash;
+      const remoteChanged = remoteHash !== base.remoteHash;
+      if (localChanged && !remoteChanged) {
+        action = localHash === null ? 'delete-remote' : 'push';
+      } else if (!localChanged && remoteChanged) {
+        action = remoteHash === null ? 'delete-local' : 'pull';
+      } else {
+        action = 'conflict';
+      }
+    }
+
+    if (action === 'push') {
+      const content = await local.readFile(path);
+      const written = await provider.writeFile(path, content, remoteHash ?? undefined);
+      nextFilesState[path] = { localHash: localHash!, remoteHash: written.contentHash };
+      pushed.push(path);
+    } else if (action === 'pull') {
+      const content = await provider.readFile(path);
+      const written = await local.writeFile(path, content, localHash ?? undefined);
+      nextFilesState[path] = { localHash: written.contentHash, remoteHash: remoteHash! };
+      pulled.push(path);
+    } else if (action === 'delete-remote') {
+      await provider.deleteFile(path);
+      deletedRemote.push(path);
+    } else if (action === 'delete-local') {
+      await local.deleteFile(path);
+      deletedLocal.push(path);
+    } else if (action === 'conflict') {
+      conflicts.push({ path, localHash, remoteHash });
+      if (base !== undefined) nextFilesState[path] = base;
+    } else if (base !== undefined) {
+      nextFilesState[path] = base;
+    }
+  }
+
+  // Sync binary attachments using manifest hashes backed by the storage bucket.
+  const localAttachments = await collectLocalAttachments(vaultRoot);
+  const manifestMeta = remoteList.find((item) => item.path === ATTACHMENTS_MANIFEST_PATH);
+  const remoteManifest = manifestMeta
+    ? parseAttachmentsManifest(await provider.readFile(ATTACHMENTS_MANIFEST_PATH))
+    : {};
+  const nextManifest: Record<string, string> = { ...remoteManifest };
+  const attachmentPaths = new Set([
+    ...localAttachments.keys(),
+    ...Object.keys(remoteManifest),
+  ]);
+
+  for (const relPath of [...attachmentPaths].sort((a, b) => a.localeCompare(b))) {
+    const localEntry = localAttachments.get(relPath);
+    const remoteHash = remoteManifest[relPath];
+    const localHash = localEntry?.hash ?? null;
+    if (localHash === (remoteHash ?? null)) continue;
+
+    if ((mode === 'push' || resolutions[relPath] === 'keep-local' || (localHash !== null && remoteHash === undefined && mode !== 'pull'))) {
+      if (localHash !== null) {
+        const bytes = await readFile(join(vaultRoot, relPath));
+        await provider.uploadAttachment(relPath, bytes);
+        nextManifest[relPath] = localHash;
+        pushed.push(relPath);
+      } else {
+        await provider.deleteAttachment(relPath);
+        delete nextManifest[relPath];
+        deletedRemote.push(relPath);
+      }
+    } else if (remoteHash !== undefined && (mode === 'pull' || resolutions[relPath] === 'keep-remote' || localHash === null)) {
+      const bytes = await provider.downloadAttachment(relPath);
+      const target = join(vaultRoot, relPath);
+      await mkdir(join(target, '..'), { recursive: true });
+      await writeFileAtomic(target, bytes);
+      nextManifest[relPath] = remoteHash;
+      pulled.push(relPath);
+    } else if (localHash !== null && remoteHash !== undefined && mode === 'two-way') {
+      conflicts.push({ path: relPath, localHash, remoteHash });
+    }
+  }
+
+  const nextManifestJson = JSON.stringify(nextManifest, null, 2);
+  const currentManifestJson = manifestMeta ? JSON.stringify(remoteManifest, null, 2) : null;
+  if (nextManifestJson !== currentManifestJson && (Object.keys(nextManifest).length > 0 || manifestMeta !== undefined)) {
+    await provider.writeFile(ATTACHMENTS_MANIFEST_PATH, `${nextManifestJson}\n`);
+  }
+
+  const syncedAt = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  await writeByobSyncState(vaultRoot, {
+    lastSyncAt: syncedAt,
+    files: nextFilesState,
+  });
+
+  return {
+    mode,
+    syncedAt,
+    pushed,
+    pulled,
+    deletedLocal,
+    deletedRemote,
+    unchangedCount,
+    conflicts,
+  };
+}

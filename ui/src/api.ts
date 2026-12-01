@@ -53,6 +53,7 @@ import type {
   UiVaultPickResult,
   UiVaultStatus,
   UiVaultBootstrap,
+  UiByobSyncStatusResponse,
   UiApiErrorBody,
   UiFolderImpact,
   UiAttachment,
@@ -548,6 +549,35 @@ export const api = {
     return request<ImportReport>('/api/restore', {
       method: 'POST',
       body: jsonBody(input),
+    });
+  },
+
+  byobSyncStatus(): Promise<UiByobSyncStatusResponse> {
+    return request<UiByobSyncStatusResponse>('/api/sync/byob');
+  },
+
+  saveByobSync(input: { supabaseUrl: string; anonKey?: string; workspaceId?: string; enabled?: boolean }): Promise<UiByobSyncStatusResponse> {
+    return request<UiByobSyncStatusResponse>('/api/sync/byob', {
+      method: 'PUT',
+      body: jsonBody(input),
+    });
+  },
+
+  deleteByobSync(): Promise<{ cleared: true }> {
+    return request<{ cleared: true }>('/api/sync/byob', { method: 'DELETE' });
+  },
+
+  testByobSync(input?: { supabaseUrl?: string; anonKey?: string; workspaceId?: string }): Promise<import('../../src/storage/supabase-provider.js').SupabaseConnectionCheckResult> {
+    return request('/api/sync/byob/test', {
+      method: 'POST',
+      body: jsonBody(input ?? {}),
+    });
+  },
+
+  runByobSync(input?: { mode?: import('../../src/storage/byob-sync.js').ByobSyncMode; resolutions?: Record<string, import('../../src/storage/byob-sync.js').ByobConflictResolution> }): Promise<import('../../src/storage/byob-sync.js').ByobSyncResult> {
+    return request('/api/sync/byob/sync', {
+      method: 'POST',
+      body: jsonBody(input ?? {}),
     });
   },
 };

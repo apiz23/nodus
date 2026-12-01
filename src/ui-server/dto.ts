@@ -218,10 +218,18 @@ export interface UiVaultStatus {
     issues: UiHealthIssue[];
   };
   sync: {
-    status: 'not-connected';
+    status: 'not-connected' | 'connected';
     label: string;
     detail: string;
   };
+}
+
+export interface UiByobSyncStatusResponse {
+  configured: boolean;
+  config: import('../storage/index.js').PublicByobSyncConfig | null;
+  lastSyncAt: string | null;
+  trackedCount: number;
+  setupSql: string;
 }
 
 export type UiVaultSetupReason = 'first-run' | 'saved-vault-unavailable' | 'preferences-invalid' | 'environment-vault-unavailable';
