@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  Cloud,
   CloudOff,
   Folder,
   FolderOpen,
@@ -17,6 +18,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ErrorBoundary } from './ErrorBoundary';
+import { ByobSyncSection } from './ByobSyncSection';
 import { SidebarToggle } from './SidebarToggle';
 import { WorkspaceCustomizationSettings } from './WorkspaceCustomizationSettings';
 import type { WorkspacePreferences, WorkspacePresetId, WorkspacePresetUndo } from './workspacePreferences';
@@ -276,9 +278,13 @@ export function SettingsView({
               </div>
 
               <div>
-                <Section title="Sync" icon={<CloudOff className="size-3.5" />}>
+                <Section title="Sync" icon={status?.sync.status === 'connected' ? <Cloud className="size-3.5" /> : <CloudOff className="size-3.5" />}>
                   <div className="flex items-start gap-2.5 rounded-md border bg-muted/30 px-3 py-2.5">
-                    <span className="mt-1 size-1.5 shrink-0 rounded-full bg-muted-foreground" />
+                    <span
+                      className={`mt-1 size-1.5 shrink-0 rounded-full ${
+                        status?.sync.status === 'connected' ? 'bg-success' : 'bg-muted-foreground'
+                      }`}
+                    />
                     <div>
                       <div className="text-xs font-semibold">{status?.sync.label ?? 'Not connected'}</div>
                       <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
@@ -287,12 +293,11 @@ export function SettingsView({
                       </p>
                     </div>
                   </div>
-                  <p className="mt-3 max-w-[62ch] text-[11px] leading-relaxed text-muted-foreground">
-                    This UI does not call relay push/pull endpoints and does not load relay admin
-                    tokens. An experimental sync client and relay implementation exist, but they
-                    are not connected to a relay or part of the normal workflow — cross-device sync
-                    is not a user-ready feature.
-                  </p>
+                  <ByobSyncSection
+                    vaultPath={status?.vault.path}
+                    onVaultSyncChange={onRestored}
+                    onActivityChange={onVaultWorkChange}
+                  />
                 </Section>
 
                 <Section

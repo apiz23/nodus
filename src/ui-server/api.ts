@@ -24,17 +24,27 @@ import type { VaultStorageProvider } from '../storage/provider.js';
 import { isStorageError } from '../storage/errors.js';
 import { isInsideRoot } from '../storage/fs/safe-path.js';
 import {
+  SUPABASE_BYOB_SETUP_SQL,
+  SupabaseStorageProvider,
   appendToDailyNoteWithVault,
   compileWeeklyDigestWithVault,
   createBackup,
+  deleteByobConfig,
   ensureDailyNote,
   exportVault as exportPortableVault,
   previewRestore,
+  readByobConfig,
+  readByobSyncState,
   restoreBackup,
+  saveByobConfig,
   seedStarterWorkspace,
+  syncByobVault,
+  toPublicByobConfig,
   validateBackup,
   type BackupManifest,
   type BackupReport,
+  type ByobConflictResolution,
+  type ByobSyncMode,
   type ExportReport,
   type ImportReport,
   type RestorePreview,
@@ -79,6 +89,7 @@ import type {
   UiVaultStatus,
   UiVaultBootstrap,
   UiVaultSetupState,
+  UiByobSyncStatusResponse,
   UiBacklinksResponse,
   UiRelationBacklinksResponse,
   UiTasksResponse,
@@ -123,6 +134,8 @@ export interface LocalApiOptions {
   folderPicker?: () => Promise<string | null>;
   /** Optional storage provider backing file reads/writes (defaults to LocalFsProvider). */
   storageProvider?: VaultStorageProvider;
+  /** Injectable fetch implementation for BYOB Supabase sync tests. */
+  byobFetch?: typeof fetch;
 }
 
 export type NextFunction = (error?: unknown) => void;
@@ -616,6 +629,121 @@ export function createLocalApiMiddleware(
       } catch (error) {
         throw new ApiError(400, 'INVALID_INPUT', error instanceof Error ? error.message : 'Invalid digest request.');
       }
+    }
+
+    if (method === 'GET' && path === '/api/sync/byob') {
+      const vault = await getVault();
+      const [config, state] = await Promise.all([
+        readByobConfig(vault.root).catch(() => null),
+        readByobSyncState(vault.root),
+      ]);
+      const payload: UiByobSyncStatusResponse = {
+        configured: config !== null && config.enabled,
+        config: toPublicByobConfig(config),
+        lastSyncAt: state.lastSyncAt,
+        trackedCount: Object.keys(state.files).length,
+        setupSql: SUPABASE_BYOB_SETUP_SQL,
+      };
+      return sendJson(res, 200, payload);
+    }
+
+    if (method === 'PUT' && path === '/api/sync/byob') {
+      const body = await readJson(req);
+      requireAllowedKeys(body, ['supabaseUrl', 'anonKey', 'workspaceId', 'enabled'], 'request');
+      if (typeof body.supabaseUrl !== 'string' || body.supabaseUrl.trim() === '') {
+        throw new ApiError(400, 'INVALID_INPUT', 'supabaseUrl must be a non-empty string.');
+      }
+      if (body.anonKey !== undefined && typeof body.anonKey !== 'string') {
+        throw new ApiError(400, 'INVALID_INPUT', 'anonKey must be a string.');
+      }
+      if (body.workspaceId !== undefined && typeof body.workspaceId !== 'string') {
+        throw new ApiError(400, 'INVALID_INPUT', 'workspaceId must be a string.');
+      }
+      if (body.enabled !== undefined && typeof body.enabled !== 'boolean') {
+        throw new ApiError(400, 'INVALID_INPUT', 'enabled must be a boolean.');
+      }
+      const vault = await getVault();
+      const saved = await saveByobConfig(vault.root, {
+        supabaseUrl: body.supabaseUrl,
+        ...(body.anonKey === undefined ? {} : { anonKey: body.anonKey }),
+        ...(body.workspaceId === undefined ? {} : { workspaceId: body.workspaceId }),
+        ...(body.enabled === undefined ? {} : { enabled: body.enabled }),
+      });
+      const state = await readByobSyncState(vault.root);
+      return sendJson(res, 200, {
+        configured: saved.enabled,
+        config: toPublicByobConfig(saved),
+        lastSyncAt: state.lastSyncAt,
+        trackedCount: Object.keys(state.files).length,
+        setupSql: SUPABASE_BYOB_SETUP_SQL,
+      } satisfies UiByobSyncStatusResponse);
+    }
+
+    if (method === 'DELETE' && path === '/api/sync/byob') {
+      const vault = await getVault();
+      await deleteByobConfig(vault.root);
+      return sendJson(res, 200, { cleared: true });
+    }
+
+    if (method === 'POST' && path === '/api/sync/byob/test') {
+      const body = req.headers['content-type'] !== undefined ? await readJson(req) : {};
+      requireAllowedKeys(body, ['supabaseUrl', 'anonKey', 'workspaceId'], 'request');
+      const vault = await getVault();
+      const stored = await readByobConfig(vault.root).catch(() => null);
+      const supabaseUrl = typeof body.supabaseUrl === 'string' && body.supabaseUrl.trim() !== ''
+        ? body.supabaseUrl
+        : stored?.supabaseUrl;
+      const anonKey = typeof body.anonKey === 'string' && body.anonKey.trim() !== ''
+        ? body.anonKey
+        : stored?.anonKey;
+      const workspaceId = typeof body.workspaceId === 'string' && body.workspaceId.trim() !== ''
+        ? body.workspaceId
+        : (stored?.workspaceId ?? 'default');
+      if (!supabaseUrl || !anonKey) {
+        throw new ApiError(400, 'INVALID_INPUT', 'Provide supabaseUrl and anonKey (or save BYOB settings first).');
+      }
+      const provider = new SupabaseStorageProvider({
+        supabaseUrl,
+        anonKey,
+        workspaceId,
+        fetchImpl: options.byobFetch,
+      });
+      const check = await provider.testConnection();
+      return sendJson(res, 200, check);
+    }
+
+    if (method === 'POST' && path === '/api/sync/byob/sync') {
+      const body = req.headers['content-type'] !== undefined ? await readJson(req) : {};
+      requireAllowedKeys(body, ['mode', 'resolutions'], 'request');
+      let mode: ByobSyncMode = 'two-way';
+      if (body.mode !== undefined) {
+        if (body.mode !== 'two-way' && body.mode !== 'push' && body.mode !== 'pull') {
+          throw new ApiError(400, 'INVALID_INPUT', 'mode must be "two-way", "push", or "pull".');
+        }
+        mode = body.mode;
+      }
+      const resolutions: Record<string, ByobConflictResolution> = {};
+      if (body.resolutions !== undefined) {
+        if (body.resolutions === null || typeof body.resolutions !== 'object' || Array.isArray(body.resolutions)) {
+          throw new ApiError(400, 'INVALID_INPUT', 'resolutions must be an object.');
+        }
+        for (const [k, v] of Object.entries(body.resolutions)) {
+          if (v !== 'keep-local' && v !== 'keep-remote' && v !== 'skip') {
+            throw new ApiError(400, 'INVALID_INPUT', `Invalid conflict resolution "${String(v)}" for "${k}".`);
+          }
+          resolutions[k] = v;
+        }
+      }
+      const vault = await getVault();
+      const result = await syncByobVault(vault.root, {
+        mode,
+        resolutions,
+        fetchImpl: options.byobFetch,
+      });
+      if (result.pulled.length > 0 || result.deletedLocal.length > 0) {
+        invalidateVaultCaches(vault);
+      }
+      return sendJson(res, 200, result);
     }
 
     if (method === 'GET' && path === '/api/preferences/getting-started') {
@@ -1537,7 +1665,26 @@ export function createLocalApiMiddleware(
 }
 
 async function buildStatus(vault: FileSystemVault): Promise<UiVaultStatus> {
-  const health = await vault.checkHealth();
+  const [health, byobConfig, byobState] = await Promise.all([
+    vault.checkHealth(),
+    readByobConfig(vault.root).catch(() => null),
+    readByobSyncState(vault.root),
+  ]);
+  const sync: UiVaultStatus['sync'] = byobConfig && byobConfig.enabled
+    ? {
+      status: 'connected',
+      label: 'BYOB Supabase configured',
+      detail: byobState.lastSyncAt
+        ? `Configured for ${byobConfig.supabaseUrl} (workspace "${byobConfig.workspaceId}"). Last synced ${byobState.lastSyncAt}.`
+        : `Configured for ${byobConfig.supabaseUrl} (workspace "${byobConfig.workspaceId}"). Ready to sync.`,
+    }
+    : {
+      status: 'not-connected',
+      label: 'Not connected',
+      detail:
+        'Not connected to a relay. An experimental Phase 4 sync client exists but is not wired into the UI; this workspace is local only.',
+    };
+
   return {
     vault: {
       name: basename(vault.root),
@@ -1557,12 +1704,7 @@ async function buildStatus(vault: FileSystemVault): Promise<UiVaultStatus> {
         }),
       ),
     },
-    sync: {
-      status: 'not-connected',
-      label: 'Not connected',
-      detail:
-        'Not connected to a relay. An experimental Phase 4 sync client exists but is not wired into the UI; this workspace is local only.',
-    },
+    sync,
   };
 }
 

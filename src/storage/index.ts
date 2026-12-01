@@ -46,6 +46,30 @@ export { TEMPLATE_FORMAT, TEMPLATE_VERSION, parseTemplate, parseTemplates, resol
 export type { FileMeta, VaultStorageProvider } from './provider.js';
 export { FileSystemVault } from './fs/vault.js';
 export { LocalFsProvider } from './fs/local-provider.js';
+export {
+  SUPABASE_BYOB_DEFAULT_BUCKET,
+  SUPABASE_BYOB_DEFAULT_TABLE,
+  SUPABASE_BYOB_SETUP_SQL,
+  SupabaseStorageProvider,
+  normalizeSupabaseUrl,
+  type SupabaseConnectionCheckResult,
+  type SupabaseStorageProviderOptions,
+} from './supabase-provider.js';
+export {
+  deleteByobConfig,
+  readByobConfig,
+  readByobSyncState,
+  saveByobConfig,
+  syncByobVault,
+  toPublicByobConfig,
+  type ByobConflictResolution,
+  type ByobSyncConflict,
+  type ByobSyncConfig,
+  type ByobSyncMode,
+  type ByobSyncResult,
+  type ByobSyncState,
+  type PublicByobSyncConfig,
+} from './byob-sync.js';
 export { DATABASE_VIEW_FORMAT, DATABASE_VIEW_VERSION, parseDatabaseView, serializeDatabaseView, diagnoseDatabaseView, validateViewReferences, type DatabaseView, type ViewFilter, type ViewFilterOperator, type ViewSort, type DatabaseViewDiagnostic } from '../database/database-view.js';
 export { exportVault } from './portable/export.js';
 export { PORTABLE_EXPORT_FORMAT, PORTABLE_EXPORT_VERSION, PORTABLE_EXPORT_MANIFEST, PORTABLE_RESOURCE_KINDS, createPortableManifest, portableManifestDigest, serializePortableManifest, validatePortableExport, validatePortableManifest, validatePortablePath, sha256 as portableSha256, type PortableExportManifest, type PortableExportResource, type PortableResourceKind } from './portable/manifest.js';
