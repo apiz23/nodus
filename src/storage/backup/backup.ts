@@ -1092,7 +1092,7 @@ async function readManifest(target: string): Promise<BackupManifest> {
 
   return {
     format: BACKUP_FORMAT,
-    version: version as 1 | 2 | 3 | 4 | 5 | 6,
+    version: version as BackupManifest['version'],
     createdAt: data.createdAt,
     ...(app === undefined ? {} : { app }),
     ...(formats === undefined ? {} : { formats }),

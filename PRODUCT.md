@@ -23,7 +23,7 @@ Nodus combines the portability of an Obsidian-style Markdown vault with the stru
 - The user opens a local vault directory containing Markdown notes and `databases/*.json` definitions.
 - Notes are edited as Markdown with YAML frontmatter; the body remains portable.
 - The React/Vite UI runs on localhost and talks to a local Node API, never directly to relay admin endpoints.
-- Cross-device sync is optional, CLI-first, and uses a home-controlled relay.
+- Cross-device sync is experimental and optional: a local Conflicts UI exposes explicit pairing and user-initiated incoming pulls through a home-controlled relay. Background/cloud sync is not wired.
 - Backups, import/export, and recovery are part of normal vault stewardship.
 - The UI is desktop-friendly and responsive to narrow screens; it is not a mobile-native app.
 
@@ -33,21 +33,20 @@ Confirmed implemented or present in the repository:
 - Markdown notes with YAML frontmatter, stable UUID v4 IDs, tags, aliases, and wiki links.
 - Versioned JSON database definitions with typed properties.
 - Filesystem vault CRUD, path safety, atomic per-file writes, portable export/import, and verified backup/restore.
-- React/Vite local UI with note editing, search, command palette, read-only database schemas, settings, and local folder selection.
+- React/Vite local UI with note editing, search, command palette, database schema and row editing, saved Table/List/Kanban/Calendar/Gallery views, relations, rollups, formulas, graph, tasks, calendar, templates, settings, and local folder selection.
 - A derived Markdown task dashboard with completion, filtering, grouping, due/priority text metadata, and revision-safe source updates; tasks are never stored separately.
-- Node/SQLite relay foundation with device pairing, hashed bearer tokens, revisions, change feed, tombstones, and retired IDs.
-- Programmatic sync client foundation with outbox, apply ledger, cursor, bootstrap, pull/push, and conflict copies.
+- A Node/SQLite relay foundation with device pairing, hashed bearer tokens, revisions, change feed, tombstones, and retired IDs, plus a programmatic sync client with outbox, apply ledger, cursor, bootstrap, pull/push, and conflict copies.
 
 Constraints:
 - Markdown files and portable database definitions remain the source of truth.
 - Core reading and editing must work offline without an account.
 - One owner; one personal relay per vault.
-- No telemetry, analytics, hidden network calls, or third-party data transfer.
+- No telemetry, analytics, hidden network calls, or note-content transfer. The workspace shell loads font assets from Google Fonts.
 - Sync metadata stays outside Markdown and outside the vault content format.
 - Conflicts must be explicit and preserve divergent edits; no silent last-write-wins for synced notes.
 - No CRDTs in the current product direction.
-- Database rows, views, relations, formulas, query execution, publishing, and multi-user collaboration are not implemented.
-- The local UI does not currently call relay sync endpoints; UI sync is not connected.
+- Database rows, views, relations, formulas, automations, and templates are implemented. Database/property/option deletion and changing an existing property's type are not available in the UI. Publishing, multi-user collaboration, and a mobile-native client are not implemented.
+- The local UI exposes explicit pairing, incoming pulls, and conflict review through the experimental relay/sync client; general multi-device sync remains unsupported.
 - Sync is experimental and not yet suitable for production multi-device use.
 
 Undecided or not yet proven:
@@ -65,7 +64,7 @@ Undecided or not yet proven:
 
 ## Evidence on Hand
 
-- `README.md` — product overview, storage layout, scope, local UI, and privacy claims.
+- `README.md` — product overview, quick start, workspace guide, and privacy claims.
 - `docs/note-format.md`, `docs/database-format.md`, `docs/wiki-links.md` — portable format contracts.
 - `docs/storage.md` — storage guarantees and limitations.
 - `docs/phase3/` — sync architecture, protocol, threat model, acceptance criteria, and roadmap.
