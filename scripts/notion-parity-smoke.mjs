@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer as createHttpServer } from 'node:http';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'vite';
@@ -11,9 +11,15 @@ const VIEW = 'a2222222-2222-4222-8222-222222222222';
 const STATUS = 'a3333333-3333-4333-8333-333333333333';
 const READY = 'a4444444-4444-4444-8444-444444444444';
 const DONE = 'a5555555-5555-4555-8555-555555555555';
+const PEOPLE_DB = 'a6666666-6666-4666-8666-666666666666';
+const OWNER = 'a7777777-7777-4777-8777-777777777777';
 const workspaceRoot = await mkdtemp(join(tmpdir(), 'nodus-notion-parity-'));
 const root = join(workspaceRoot, 'vault');
 await mkdir(root, { recursive: true });
+// Inline note image: binary assets under notes/ must sync through the bucket.
+await mkdir(join(root, 'notes', 'assets'), { recursive: true });
+const inlineImage = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 11, 12, 13]);
+await writeFile(join(root, 'notes', 'assets', 'diagram.png'), inlineImage);
 process.env.NODUS_VAULT = root;
 process.env.NODUS_PREFERENCES_PATH = join(workspaceRoot, 'preferences.json');
 process.env.NODUS_NO_AUTO_SEED = '1';
@@ -157,6 +163,7 @@ async function startMockSupabase() {
   return {
     baseUrl: `http://127.0.0.1:${address.port}`,
     anonKey: expectedKey,
+    objects,
     close: () => new Promise((resolve, reject) => {
       server.closeAllConnections();
       server.close((error) => (error ? reject(error) : resolve()));
@@ -194,16 +201,27 @@ try {
 
   const rowTitle = "O'Care release";
   const hostTitle = 'Release index';
+  const diagramTitle = 'Architecture';
+  await request('/api/databases', 'POST', {
+    database: {
+      id: PEOPLE_DB,
+      name: 'People',
+      properties: [{ id: 'a8888888-8888-4888-8888-888888888888', name: 'Role', type: 'text' }],
+    },
+  });
   await request('/api/databases', 'POST', {
     database: {
       id: DB,
       name: 'Release tracker',
-      properties: [{
-        id: STATUS,
-        name: 'Status',
-        type: 'select',
-        options: [{ id: READY, name: 'Ready' }, { id: DONE, name: 'Done' }],
-      }],
+      properties: [
+        {
+          id: STATUS,
+          name: 'Status',
+          type: 'select',
+          options: [{ id: READY, name: 'Ready' }, { id: DONE, name: 'Done' }],
+        },
+        { id: OWNER, name: 'Owner', type: 'relation', relation: { databaseId: PEOPLE_DB, cardinality: 'one' } },
+      ],
     },
   });
   let { note: rowNote } = await request('/api/notes', 'POST', { title: rowTitle });
@@ -222,7 +240,7 @@ try {
       name: 'Release table',
       sort: { propertyId: 'title', direction: 'asc' },
       filters: [],
-      visiblePropertyIds: [STATUS],
+      visiblePropertyIds: [STATUS, OWNER],
       type: 'table',
       settings: {},
     },
@@ -230,6 +248,10 @@ try {
   const { note: hostNote } = await request('/api/notes', 'POST', {
     title: hostTitle,
     body: `Embedded release tracker:\n\n\`\`\`nodus-view\ndatabase: ${DB}\nview: ${VIEW}\nheight: 320\n\`\`\`\n`,
+  });
+  await request('/api/notes', 'POST', {
+    title: diagramTitle,
+    body: '# Architecture\n\n\`\`\`mermaid\nflowchart TD\n    A[Client submits ticket] --> B{Review outcome}\n    B -->|Verify| C[Create internal issue]\n\`\`\`\n',
   });
 
   browser = await chromium.launch({ headless: true });
@@ -259,11 +281,14 @@ try {
   const gotIt = page.getByRole('button', { name: 'Got it', exact: true });
   if (await gotIt.count() > 0) await gotIt.click();
 
-  // 1. O'Care-style embedded database rows: Sheet -> Dialog -> Full screen.
+  // 1. Live mode renders nodus-view and Mermaid immediately; embedded rows support
+  // Sheet -> Dialog -> Full screen plus relation/row creation.
   await page.getByRole('treeitem', { name: new RegExp(`^${hostTitle} `) }).click();
-  await setRenderMode('Preview');
+  await page.getByRole('textbox', { name: 'Markdown body', exact: true }).waitFor();
+  assert.equal((await page.getByRole('combobox', { name: 'Markdown rendering mode', exact: true }).textContent()).trim(), 'Live');
   const embed = page.getByRole('region', { name: 'Embedded database view: Release tracker / Release table', exact: true });
   await embed.waitFor();
+  assert.equal((await page.locator('.cm-content').innerText()).includes('```nodus-view'), false, 'Live mode replaces the nodus-view fence with a table');
   const embedMode = embed.getByRole('combobox', { name: 'Open Release tracker rows in', exact: true });
   assert.equal((await embedMode.textContent()).trim(), 'Side peek (Sheet)');
   await embed.getByRole('button', { name: rowTitle, exact: true }).click();
@@ -274,8 +299,26 @@ try {
   await page.getByRole('option', { name: 'Done', exact: true }).click();
   await sheetPeek.locator('dd').getByRole('button', { name: 'Save', exact: true }).click();
   await sheetPeek.locator('dd').getByText('Done', { exact: true }).waitFor();
-  // Let the embed's post-save row refresh settle before opening the peek menu.
   await page.waitForTimeout(750);
+
+  // Relation properties are editable in the peek and can create the target row inline.
+  await sheetPeek.getByRole('button', { name: 'Edit Owner in peek', exact: true }).click();
+  await sheetPeek.getByRole('button', { name: 'Owner in peek', exact: true }).click();
+  await page.getByPlaceholder('Search title, path, alias, or tag').fill('Ada Lovelace');
+  await page.getByRole('option', { name: 'Create new record Ada Lovelace', exact: true }).click();
+  await page.getByPlaceholder('Search title, path, alias, or tag').waitFor({ state: 'hidden' });
+  await sheetPeek.locator('dd').getByRole('button', { name: 'Save', exact: true }).click();
+  await page.waitForTimeout(1000);
+  const allNotes = await request('/api/notes');
+  const ada = allNotes.notes.find((candidate) => candidate.title === 'Ada Lovelace');
+  assert(ada, 'Relation quick-create should publish the new target note');
+  const peopleRows = await request(`/api/databases/${PEOPLE_DB}/rows`);
+  assert(peopleRows.rows.some((row) => row.noteId === ada.id), 'Quick-created relation target must join its database');
+  const ownerRows = await request(`/api/databases/${DB}/rows`);
+  const ownerValue = ownerRows.rows.find((row) => row.noteId === rowNote.id).values[OWNER];
+  assert.equal(Array.isArray(ownerValue) ? ownerValue[0] : ownerValue, ada.id, 'Relation edit persists the created record');
+  await page.waitForTimeout(750);
+
   await sheetPeek.getByRole('button', { name: 'Peek options', exact: true }).click();
   await page.getByRole('menuitemradio', { name: 'Center peek (Dialog)', exact: true }).click();
   const dialogPeek = page.locator('[role="dialog"][aria-label="Note dialog peek"]');
@@ -288,6 +331,27 @@ try {
   assert.equal(await page.locator('[role="dialog"][aria-label="Note dialog peek"]').count(), 0);
   const rowState = await request(`/api/databases/${DB}/rows`);
   assert.equal(rowState.rows.find((row) => row.noteId === rowNote.id).values[STATUS], DONE, 'Editing a peek property persists through the database API');
+
+  // Embed-level quick row create publishes a note, joins the database, and peeks it.
+  await page.getByRole('treeitem', { name: new RegExp(`^${hostTitle} `) }).click();
+  await page.getByRole('textbox', { name: 'Markdown body', exact: true }).waitFor();
+  const embedAgain = page.getByRole('region', { name: 'Embedded database view: Release tracker / Release table', exact: true });
+  await embedAgain.waitFor();
+  const rowsBeforeCreate = (await request(`/api/databases/${DB}/rows`)).rows.length;
+  await embedAgain.getByRole('button', { name: 'New row in Release tracker', exact: true }).click();
+  const createdRowPeek = page.locator('[role="dialog"][aria-label="Note dialog peek"]');
+  await createdRowPeek.waitFor();
+  await createdRowPeek.getByText('New row', { exact: true }).first().waitFor();
+  assert.equal((await request(`/api/databases/${DB}/rows`)).rows.length, rowsBeforeCreate + 1, 'Quick row create adds database membership');
+  await createdRowPeek.getByRole('button', { name: 'Close center peek', exact: true }).click();
+  await createdRowPeek.waitFor({ state: 'hidden' });
+
+  // Mermaid fences render as diagrams in Live mode without entering Preview.
+  await page.getByRole('treeitem', { name: new RegExp(`^${diagramTitle} `) }).click();
+  const diagram = page.locator('[data-testid="mermaid-diagram"]');
+  await diagram.waitFor();
+  assert.match(await diagram.innerText(), /Mermaid · top down · 3 steps · 2 connections/);
+  assert.equal((await page.locator('.cm-content').innerText()).includes('flowchart TD'), false, 'Live mode hides the Mermaid source until the fence is selected');
 
   // 2. Notion-style editor `...` menu, focus mode, connections, and Split -> full width.
   await page.getByRole('treeitem', { name: new RegExp(`^${hostTitle} `) }).click();
@@ -345,6 +409,11 @@ try {
   assert.equal((await initialSyncResponse).status(), 200);
   await pendingPopover.waitFor({ state: 'hidden' });
   await page.getByTitle(/All tracked files match Supabase/).waitFor();
+  assert.deepEqual(
+    Array.from(supabase.objects.get('e2e-team/notes/assets/diagram.png') ?? []),
+    Array.from(inlineImage),
+    'Inline note images sync through the attachment bucket',
+  );
 
   const notePuts = [];
   page.on('request', (req) => {
@@ -370,17 +439,35 @@ try {
   await modifiedPopover.getByText('Pending Sync Changes', { exact: true }).waitFor();
   assert.match(await modifiedPopover.innerText(), /1M · 0U · 0D/);
   assert.match(await modifiedPopover.innerText(), new RegExp(hostTitle));
-  const syncResponse = page.waitForResponse((response) => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/sync/byob/sync');
-  await modifiedPopover.getByRole('button', { name: 'Sync now', exact: true }).click();
-  assert.equal((await syncResponse).status(), 200);
+  await page.keyboard.press('Escape');
   await modifiedPopover.waitFor({ state: 'hidden' });
+
+  // On-demand remote diff: one-off comparison, side-by-side preview, no polling.
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const checkRemote = page.getByRole('button', { name: 'Check remote', exact: true });
+  await checkRemote.click();
+  const comparison = page.locator('[aria-label="Supabase remote comparison"]');
+  await comparison.waitFor();
+  assert.match(await comparison.innerText(), /Remote check · 1 ahead · 0 behind · 0 conflicting/, 'Only the manually saved note should be ahead');
+  assert.match(await comparison.innerText(), /notes\/release-index\.md/);
+  assert.match(await comparison.innerText(), /Manual save draft/);
+  await page.getByRole('treeitem', { name: new RegExp(`^${hostTitle} `) }).click();
+  await page.getByRole('textbox', { name: 'Markdown body', exact: true }).waitFor();
+
+  await page.getByRole('button', { name: '1 local sync change', exact: true }).click();
+  const syncPopover = page.getByRole('dialog', { name: 'Pending Supabase sync changes', exact: true });
+  await syncPopover.waitFor();
+  const syncResponse = page.waitForResponse((response) => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/sync/byob/sync');
+  await syncPopover.getByRole('button', { name: 'Sync now', exact: true }).click();
+  assert.equal((await syncResponse).status(), 200);
+  await syncPopover.waitFor({ state: 'hidden' });
   await page.getByTitle(/All tracked files match Supabase/).waitFor();
   await page.getByRole('treeitem', { name: /Modified locally — not yet synced to Supabase/ }).waitFor({ state: 'detached' });
   assert.match(await page.getByRole('treeitem', { name: new RegExp(`^${hostTitle} `) }).getAttribute('aria-label'), new RegExp(`^${hostTitle} `));
 
   assert.deepEqual(failures, []);
   assert.deepEqual(errors, []);
-  console.log('Notion parity smoke passed: embedded database rows open in Sheet, switch to Dialog, persist property edits, and jump to Full screen; editor `...` menu exposes Full width, Focus mode, Connections, and Page information; Split promotes the editor to full width; Supabase Online mode pauses autosave, manual save yields an M badge, and Sync now clears indicators to Synced.');
+  console.log('Notion parity smoke passed: Live mode renders loopback nodus-view tables and Mermaid diagrams immediately; embedded rows open in Sheet, switch to Dialog, persist property edits, create relation targets and rows inline, and jump to Full screen; editor `...` menu exposes Full width, Focus mode, Connections, and Page information; Split promotes the editor to full width; Supabase Online mode pauses autosave, manual save yields an M badge, an on-demand remote check shows the ahead diff side by side, and Sync now clears indicators to Synced.');
 } finally {
   await browser?.close();
   await supabase?.close();

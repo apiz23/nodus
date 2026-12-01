@@ -60,6 +60,7 @@ export {
 export {
   deleteByobConfig,
   inspectByobLocalChanges,
+  inspectByobRemoteDiff,
   readByobConfig,
   readByobSyncState,
   saveByobConfig,
@@ -69,6 +70,9 @@ export {
   type ByobLocalChange,
   type ByobLocalChangeKind,
   type ByobLocalChangesSummary,
+  type ByobRemoteCheck,
+  type ByobRemoteDiffEntry,
+  type ByobRemoteDiffState,
   type ByobSyncConflict,
   type ByobSyncConfig,
   type ByobSyncMode,

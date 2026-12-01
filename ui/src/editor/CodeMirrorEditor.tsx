@@ -31,6 +31,7 @@ export interface CodeMirrorEditorProps {
   taskNavigationRequest?: { line: number; sequence: number } | null;
   notePath: string;
   className?: string;
+  vaultIdentity?: string;
   'aria-label'?: string;
 }
 
@@ -290,7 +291,7 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps) {
           slashKeymapExtension,
           keymap.of([...defaultKeymap, ...historyKeymap]),
           liveCompartment.of(
-            live ? liveMarkdown({ notes: initial.notes, onOpenNote: openNote }) : [],
+            live ? liveMarkdown({ notes: initial.notes, onOpenNote: openNote, vaultIdentity: initial.vaultIdentity }) : [],
           ),
           placeholder('Start writing in Markdown…'),
           documentOutline(() => ({
@@ -355,11 +356,11 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps) {
     view.dispatch({
       effects: liveCompartment.reconfigure(
         props.mode === 'live'
-          ? liveMarkdown({ notes: props.notes, onOpenNote: openNote })
+          ? liveMarkdown({ notes: props.notes, onOpenNote: openNote, vaultIdentity: props.vaultIdentity })
           : [],
       ),
     });
-  }, [openNote, props.mode, props.notes]);
+  }, [openNote, props.mode, props.notes, props.vaultIdentity]);
 
   const slashItems = slashMatch ? filterSlashCommands(slashMatch.query) : [];
 

@@ -6,12 +6,14 @@ import {
   Cloud,
   Copy,
   Database,
+  GitCompare,
   Loader2,
   RefreshCw,
   Trash2,
 } from 'lucide-react';
 import type {
   ByobConflictResolution,
+  ByobRemoteCheck,
   ByobSyncMode,
   ByobSyncResult,
 } from '../../src/storage/byob-sync';
@@ -45,9 +47,10 @@ export function ByobSyncSection({
   const [supabaseUrl, setSupabaseUrl] = useState('');
   const [anonKey, setAnonKey] = useState('');
   const [workspaceId, setWorkspaceId] = useState('default');
-  const [busyAction, setBusyAction] = useState<null | 'save' | 'test' | 'sync' | 'clear'>(null);
+  const [busyAction, setBusyAction] = useState<null | 'save' | 'test' | 'sync' | 'clear' | 'check'>(null);
   const [error, setError] = useState<string | null>(null);
   const [checkResult, setCheckResult] = useState<SupabaseConnectionCheckResult | null>(null);
+  const [remoteCheck, setRemoteCheck] = useState<ByobRemoteCheck | null>(null);
   const [syncResult, setSyncResult] = useState<ByobSyncResult | null>(null);
   const [resolutions, setResolutions] = useState<Record<string, ByobConflictResolution>>({});
   const [sqlOpen, setSqlOpen] = useState(false);
@@ -79,7 +82,7 @@ export function ByobSyncSection({
     void loadStatus();
   }, [vaultPath, loadStatus]);
 
-  async function runBusy<T>(kind: 'save' | 'test' | 'sync' | 'clear', task: () => Promise<T>): Promise<T | null> {
+  async function runBusy<T>(kind: 'save' | 'test' | 'sync' | 'clear' | 'check', task: () => Promise<T>): Promise<T | null> {
     setBusyAction(kind);
     onActivityChange?.(true);
     setError(null);
@@ -134,6 +137,7 @@ export function ByobSyncSection({
     );
     if (result) {
       setSyncResult(result);
+      setRemoteCheck(null);
       if (result.conflicts.length === 0) {
         setResolutions({});
       } else {
@@ -155,11 +159,17 @@ export function ByobSyncSection({
       setAnonKey('');
       setWorkspaceId('default');
       setCheckResult(null);
+      setRemoteCheck(null);
       setSyncResult(null);
       setResolutions({});
       await loadStatus();
       onVaultSyncChange();
     }
+  }
+
+  async function handleCheckRemote() {
+    const diff = await runBusy('check', () => api.checkByobRemote());
+    if (diff) setRemoteCheck(diff);
   }
 
   async function handleCopySql() {
@@ -326,6 +336,17 @@ export function ByobSyncSection({
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 type="button"
+                variant="outline"
+                size="sm"
+                disabled={busyAction !== null}
+                onClick={() => void handleCheckRemote()}
+                title="Compare local and remote hashes once; nothing is polled"
+              >
+                {busyAction === 'check' ? <Loader2 data-icon="inline-start" className="animate-spin" /> : <GitCompare data-icon="inline-start" />}
+                {busyAction === 'check' ? 'Checking…' : 'Check remote'}
+              </Button>
+              <Button
+                type="button"
                 size="sm"
                 disabled={busyAction !== null}
                 onClick={() => void handleSync('two-way')}
@@ -385,6 +406,59 @@ export function ByobSyncSection({
               )}
             </div>
           ) : null}
+          {remoteCheck ? (() => {
+            const groups = [...remoteCheck.conflicts, ...remoteCheck.ahead, ...remoteCheck.behind];
+            return (
+              <div className="rounded-md border bg-muted/20 px-3 py-2 text-xs" aria-label="Supabase remote comparison">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium">
+                    Remote check · {remoteCheck.ahead.length} ahead · {remoteCheck.behind.length} behind · {remoteCheck.conflicts.length} conflicting
+                  </span>
+                  <Button type="button" variant="ghost" size="xs" onClick={() => setRemoteCheck(null)}>Dismiss</Button>
+                </div>
+                {groups.length === 0 ? (
+                  <p className="mt-1 flex items-center gap-1.5 text-success">
+                    <CheckCircle2 className="size-3.5 shrink-0" />
+                    Local files and Supabase match ({remoteCheck.unchanged} unchanged).
+                  </p>
+                ) : (
+                  <ul className="mt-2 max-h-80 space-y-2 overflow-y-auto">
+                    {groups.slice(0, 12).map((entry) => (
+                      <li key={`${entry.state}:${entry.path}`} className="rounded border bg-background/60 p-2">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <Badge
+                            variant={entry.state === 'conflict' ? 'destructive' : 'outline'}
+                            className="shrink-0 text-[10px] uppercase"
+                          >
+                            {entry.state}
+                          </Badge>
+                          <span className="min-w-0 flex-1 truncate font-mono text-[11px]" title={entry.path}>{entry.path}</span>
+                        </div>
+                        {entry.localPreview !== null || entry.remotePreview !== null ? (
+                          <div className="mt-1.5 grid gap-1.5 sm:grid-cols-2">
+                            <div className="min-w-0">
+                              <p className="text-[10px] font-medium text-muted-foreground">Local</p>
+                              <pre className="mt-0.5 max-h-28 overflow-auto rounded bg-muted/50 p-1.5 font-mono text-[10px] whitespace-pre-wrap break-words">{entry.localPreview ?? '—'}</pre>
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-[10px] font-medium text-muted-foreground">Remote</p>
+                              <pre className="mt-0.5 max-h-28 overflow-auto rounded bg-muted/50 p-1.5 font-mono text-[10px] whitespace-pre-wrap break-words">{entry.remotePreview ?? '—'}</pre>
+                            </div>
+                          </div>
+                        ) : (
+                          <p className="mt-1 text-[10px] text-muted-foreground">Binary asset — compare hashes only.</p>
+                        )}
+                      </li>
+                    ))}
+                    {groups.length > 12 ? <li className="text-muted-foreground">+{groups.length - 12} more files…</li> : null}
+                  </ul>
+                )}
+                <p className="mt-2 text-[11px] text-muted-foreground">
+                  Checked {remoteCheck.checkedAt} · {remoteCheck.unchanged} unchanged. This is a one-off check; run it again after remote edits.
+                </p>
+              </div>
+            );
+          })() : null}
         </>
       ) : null}
 

@@ -11,11 +11,12 @@ import {
   deleteByobConfig,
   inspectByobLocalChanges,
   readByobConfig,
+  readByobSyncState,
   saveByobConfig,
   syncByobVault,
   toPublicByobConfig,
 } from '../src/storage/index.js';
-import type { ByobSyncResult } from '../src/storage/index.js';
+import type { ByobRemoteCheck, ByobSyncResult } from '../src/storage/index.js';
 import { StorageError } from '../src/storage/errors.js';
 import { createLocalApiMiddleware } from '../src/ui-server/api.js';
 import type { UiByobSyncStatusResponse, UiVaultStatus } from '../src/ui-server/dto.js';
@@ -287,6 +288,10 @@ describe('Milestone 3: SupabaseStorageProvider & BYOB sync', () => {
         }
         await mkdir(join(vaultRoot, 'attachments'), { recursive: true });
         await writeFile(join(vaultRoot, 'attachments', 'brief.txt'), 'binary-payload-v1');
+        // Inline note images are binary and must never enter the UTF-8 text table.
+        await mkdir(join(vaultRoot, 'notes', 'assets'), { recursive: true });
+        const inlineImage = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 7, 8, 9]);
+        await writeFile(join(vaultRoot, 'notes', 'assets', 'diagram.png'), inlineImage);
 
         const middleware = createLocalApiMiddleware({ vaultPath: vaultRoot });
         const apiServer = createServer((req, res) => {
@@ -321,14 +326,18 @@ describe('Milestone 3: SupabaseStorageProvider & BYOB sync', () => {
           expect(savedBody.configured).toBe(true);
           expect(savedBody.config?.anonKeyPreview).toBe('sb_a…1234');
           expect(JSON.stringify(savedBody)).not.toContain('sb_anon_secret_test_key_1234');
-          // Local-first change inspection: the seeded note is untracked until the first sync.
-          expect(savedBody.pendingChanges).toMatchObject({ modified: 0, added: 1, deleted: 0, total: 1 });
-          expect(savedBody.pendingChanges?.changes[0]).toEqual({ path: 'notes/local-initial.md', kind: 'added' });
+          // Local-first change inspection: untracked text, attachment, and image files appear until the first sync.
+          expect(savedBody.pendingChanges).toMatchObject({ modified: 0, added: 3, deleted: 0, total: 3 });
+          expect(savedBody.pendingChanges?.changes.map((change) => change.path)).toEqual([
+            'attachments/brief.txt',
+            'notes/assets/diagram.png',
+            'notes/local-initial.md',
+          ]);
 
           const afterStatus = await (await fetch(`${apiBase}/api/status`)).json() as UiVaultStatus;
           expect(afterStatus.sync.status).toBe('connected');
           expect(afterStatus.sync.label).toBe('BYOB Supabase configured');
-          expect(afterStatus.sync.pendingChanges?.added).toBe(1);
+          expect(afterStatus.sync.pendingChanges?.added).toBe(3);
           expect(afterStatus.sync.trackedCount).toBe(0);
 
           // 3. Test connection endpoint.
@@ -355,14 +364,37 @@ describe('Milestone 3: SupabaseStorageProvider & BYOB sync', () => {
           const initialSync = await initialSyncRes.json() as ByobSyncResult;
           expect(initialSync.pushed).toContain('notes/local-initial.md');
           expect(initialSync.pushed).toContain('attachments/brief.txt');
+          expect(initialSync.pushed).toContain('notes/assets/diagram.png');
           expect(initialSync.conflicts).toEqual([]);
           expect(initialSync.structuredSynced).toMatchObject({ notes: 1, databases: 0, rows: 0, views: 0 });
           expect(remote.structured.get('nodus_notes')).toHaveLength(1);
           expect(remote.objects.get('team-dev/attachments/brief.txt')?.toString('utf8')).toBe('binary-payload-v1');
+          expect(Array.from(remote.objects.get('team-dev/notes/assets/diagram.png') ?? [])).toEqual(Array.from(inlineImage));
+          const binaryState = await readByobSyncState(vaultRoot);
+          expect(binaryState.binaries?.['notes/assets/diagram.png']?.localHash).toBe(sha256(inlineImage));
           const syncedStatus = await (await fetch(`${apiBase}/api/sync/byob`)).json() as UiByobSyncStatusResponse;
           expect(syncedStatus.trackedCount).toBeGreaterThan(0);
           expect(syncedStatus.pendingChanges).toMatchObject({ modified: 0, added: 0, deleted: 0, total: 0 });
           expect(syncedStatus.pendingChanges?.changes).toEqual([]);
+
+          // 4c. On-demand remote check reports no drift immediately after sync.
+          const cleanCheckRes = await fetch(`${apiBase}/api/sync/byob/check`);
+          expect(cleanCheckRes.status).toBe(200);
+          const cleanCheck = await cleanCheckRes.json() as ByobRemoteCheck;
+          expect(cleanCheck.ahead).toEqual([]);
+          expect(cleanCheck.behind).toEqual([]);
+          expect(cleanCheck.conflicts).toEqual([]);
+          expect(cleanCheck.unchanged).toBeGreaterThan(0);
+          expect(cleanCheck.lastSyncAt).not.toBeNull();
+
+          // 4d. Note-local images are compared through the manifest, not text previews.
+          await writeFile(join(vaultRoot, 'notes', 'assets', 'diagram.png'), Buffer.concat([inlineImage, Buffer.from([1])]));
+          const imageCheck = await (await fetch(`${apiBase}/api/sync/byob/check`)).json() as ByobRemoteCheck;
+          const imageEntry = imageCheck.ahead.find((entry) => entry.path === 'notes/assets/diagram.png');
+          expect(imageEntry).toBeDefined();
+          expect(imageEntry?.localPreview).toBeNull();
+          expect(imageEntry?.remotePreview).toBeNull();
+          await writeFile(join(vaultRoot, 'notes', 'assets', 'diagram.png'), inlineImage);
 
           // 4b. Toggle Local-only mode off and back Online without losing stored config.
           const pauseRes = await fetch(`${apiBase}/api/sync/byob`, {
@@ -372,6 +404,9 @@ describe('Milestone 3: SupabaseStorageProvider & BYOB sync', () => {
           });
           expect(pauseRes.status).toBe(200);
           expect((await (await fetch(`${apiBase}/api/status`)).json() as UiVaultStatus).sync.status).toBe('not-connected');
+          const pausedCheck = await fetch(`${apiBase}/api/sync/byob/check`);
+          expect(pausedCheck.status).toBe(409);
+          expect((await pausedCheck.json() as { error: { code: string } }).error.code).toBe('SYNC_NOT_CONFIGURED');
           const resumeRes = await fetch(`${apiBase}/api/sync/byob`, {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
@@ -386,6 +421,10 @@ describe('Milestone 3: SupabaseStorageProvider & BYOB sync', () => {
           const editedStatus = await (await fetch(`${apiBase}/api/sync/byob`)).json() as UiByobSyncStatusResponse;
           expect(editedStatus.pendingChanges).toMatchObject({ modified: 1, added: 0, deleted: 0, total: 1 });
           expect(editedStatus.pendingChanges?.changes).toEqual([{ path: 'notes/local-initial.md', kind: 'modified' }]);
+          const aheadCheck = await (await fetch(`${apiBase}/api/sync/byob/check`)).json() as ByobRemoteCheck;
+          expect(aheadCheck.ahead.map((entry) => entry.path)).toEqual(['notes/local-initial.md']);
+          expect(aheadCheck.ahead[0]?.localPreview).toContain('Local edit');
+          expect(aheadCheck.ahead[0]?.remotePreview).not.toContain('Local edit');
           const remoteKey = 'team-dev:notes/local-initial.md';
           const remoteContent = `${currentLocal}\nRemote edit\n`;
           remote.rows.set(remoteKey, {
@@ -396,6 +435,13 @@ describe('Milestone 3: SupabaseStorageProvider & BYOB sync', () => {
             size: Buffer.byteLength(remoteContent, 'utf8'),
             updated_at: '2026-12-01T09:00:00Z',
           });
+
+          const conflictCheck = await (await fetch(`${apiBase}/api/sync/byob/check`)).json() as ByobRemoteCheck;
+          expect(conflictCheck.conflicts.map((entry) => entry.path)).toEqual(['notes/local-initial.md']);
+          expect(conflictCheck.ahead).toEqual([]);
+          expect(conflictCheck.behind).toEqual([]);
+          expect(conflictCheck.conflicts[0]?.localPreview).toContain('Local edit');
+          expect(conflictCheck.conflicts[0]?.remotePreview).toContain('Remote edit');
 
           const conflictRes = await fetch(`${apiBase}/api/sync/byob/sync`, {
             method: 'POST',
@@ -462,16 +508,23 @@ describe('Milestone 3: SupabaseStorageProvider & BYOB sync', () => {
         vault.dispose();
       }
 
-      // Without a snapshot every local text file is reported as new.
+      // Without a snapshot every local text file and image is reported as new.
       expect(await inspectByobLocalChanges(vaultRoot)).toMatchObject({ modified: 0, added: 2, deleted: 0, total: 2 });
 
       const firstContent = await readFile(join(vaultRoot, firstPath), 'utf8');
       const secondContent = await readFile(join(vaultRoot, secondPath), 'utf8');
+      const diagramPath = 'notes/assets/diagram.png';
+      const diagramBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+      await mkdir(join(vaultRoot, 'notes', 'assets'), { recursive: true });
+      await writeFile(join(vaultRoot, diagramPath), diagramBytes);
       const state = {
         lastSyncAt: '2026-12-01T08:00:00Z',
         files: {
           [firstPath]: { localHash: sha256(firstContent), remoteHash: sha256(firstContent) },
           [secondPath]: { localHash: sha256(secondContent), remoteHash: sha256(secondContent) },
+        },
+        binaries: {
+          [diagramPath]: { localHash: sha256(diagramBytes), remoteHash: sha256(diagramBytes) },
         },
       };
       await mkdir(join(vaultRoot, '.nodus'), { recursive: true });
@@ -488,13 +541,17 @@ describe('Milestone 3: SupabaseStorageProvider & BYOB sync', () => {
       await writeFile(join(vaultRoot, firstPath), `${firstContent}\nLocal edit\n`);
       await writeFile(join(vaultRoot, 'notes', 'brand-new.md'), '# Brand new\n');
       await unlink(join(vaultRoot, secondPath));
+      await writeFile(join(vaultRoot, diagramPath), Buffer.concat([diagramBytes, Buffer.from([9])]));
+      await writeFile(join(vaultRoot, 'notes', 'assets', 'new.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 5]));
 
       expect(await inspectByobLocalChanges(vaultRoot)).toEqual({
-        modified: 1,
-        added: 1,
+        modified: 2,
+        added: 2,
         deleted: 1,
-        total: 3,
+        total: 5,
         changes: [
+          { path: diagramPath, kind: 'modified' },
+          { path: 'notes/assets/new.png', kind: 'added' },
           { path: 'notes/brand-new.md', kind: 'added' },
           { path: firstPath, kind: 'modified' },
           { path: secondPath, kind: 'deleted' },
@@ -537,7 +594,7 @@ describe('Milestone 3: SupabaseStorageProvider & BYOB sync', () => {
     });
   });
 
-  it('skips binary image assets under notes/ during both sync and local change inspection', async () => {
+  it('syncs binary image assets under notes/ through the bucket instead of the text table', async () => {
     await withTempDir(async (root) => {
       const vaultRoot = join(root, 'vault');
       const vault = await FileSystemVault.open(vaultRoot);
@@ -553,12 +610,14 @@ describe('Milestone 3: SupabaseStorageProvider & BYOB sync', () => {
         vault.dispose();
       }
       await mkdir(join(vaultRoot, 'notes', 'assets'), { recursive: true });
-      await writeFile(join(vaultRoot, 'notes', 'assets', 'diagram.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff]));
+      const imageBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff]);
+      await writeFile(join(vaultRoot, 'notes', 'assets', 'diagram.png'), imageBytes);
 
       const pending = await inspectByobLocalChanges(vaultRoot);
-      expect(pending.changes.map((c) => c.path)).toEqual(['notes/intro.md']);
+      expect(pending.changes.map((c) => c.path)).toEqual(['notes/assets/diagram.png', 'notes/intro.md']);
 
       const written: string[] = [];
+      const uploaded: Array<{ path: string; bytes: number[] }> = [];
       const result = await syncByobVault(vaultRoot, {
         provider: {
           listFiles: async () => [],
@@ -569,10 +628,19 @@ describe('Milestone 3: SupabaseStorageProvider & BYOB sync', () => {
           },
           deleteFile: async () => {},
           exists: async () => false,
+          uploadAttachment: async (path: string, bytes: Uint8Array) => {
+            uploaded.push({ path, bytes: Array.from(bytes) });
+          },
+          deleteAttachment: async () => {},
+          downloadAttachment: async () => new Uint8Array(),
         } as unknown as SupabaseStorageProvider,
       });
-      expect(written).toEqual(['notes/intro.md']);
-      expect(result.pushed).toEqual(['notes/intro.md']);
+      // Only the Markdown note and the binary manifest touch the text table.
+      expect(written).toEqual(['notes/intro.md', '.nodus/attachments-manifest.json']);
+      expect(result.pushed).toEqual(['notes/intro.md', 'notes/assets/diagram.png']);
+      expect(uploaded).toEqual([{ path: 'notes/assets/diagram.png', bytes: Array.from(imageBytes) }]);
+      expect(await inspectByobLocalChanges(vaultRoot)).toMatchObject({ modified: 0, added: 0, deleted: 0, total: 0 });
+      expect((await readByobSyncState(vaultRoot)).binaries?.['notes/assets/diagram.png']?.localHash).toBe(sha256(imageBytes));
     });
   });
 });

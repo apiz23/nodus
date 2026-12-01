@@ -21,6 +21,15 @@ const STATE_FORMAT = 'nodus-byob-sync-state';
 const CONFIG_VERSION = 1;
 const SYNC_TEXT_PREFIXES = ['notes', 'databases', 'database-views', 'templates'] as const;
 const SYNC_TEXT_EXTENSIONS = new Set(['.md', '.markdown', '.txt', '.json', '.yaml', '.yml']);
+/**
+ * Binary assets live beside notes (for example `notes/Projects/O'Track/assets/*.png`)
+ * and are synced through the Supabase attachment bucket plus the manifest, never
+ * through the UTF-8 text table.
+ */
+const SYNC_BINARY_EXTENSIONS = new Set([
+  '.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.bmp', '.svg',
+  '.pdf', '.docx', '.mp3', '.mp4', '.webm', '.wav', '.zip',
+]);
 const ATTACHMENTS_MANIFEST_PATH = '.nodus/attachments-manifest.json';
 
 export interface ByobSyncConfig {
@@ -46,6 +55,8 @@ export interface ByobSyncFileState {
 export interface ByobSyncState {
   lastSyncAt: string | null;
   files: Record<string, ByobSyncFileState>;
+  /** Binary assets (attachments and note-local images) synced via the bucket. */
+  binaries?: Record<string, ByobSyncFileState>;
 }
 
 export interface ByobSyncConflict {
@@ -71,6 +82,31 @@ export interface ByobLocalChangesSummary {
   total: number;
   changes: ByobLocalChange[];
 }
+
+export type ByobRemoteDiffState = 'ahead' | 'behind' | 'conflict';
+
+export interface ByobRemoteDiffEntry {
+  path: string;
+  state: ByobRemoteDiffState;
+  localHash: string | null;
+  remoteHash: string | null;
+  baseHash: string | null;
+  /** Truncated text preview for side-by-side review; binary files stay null. */
+  localPreview: string | null;
+  remotePreview: string | null;
+}
+
+export interface ByobRemoteCheck {
+  checkedAt: string;
+  lastSyncAt: string | null;
+  ahead: ByobRemoteDiffEntry[];
+  behind: ByobRemoteDiffEntry[];
+  conflicts: ByobRemoteDiffEntry[];
+  unchanged: number;
+}
+
+const REMOTE_PREVIEW_CHARS = 700;
+const REMOTE_PREVIEW_LIMIT = 40;
 
 export interface ByobSyncResult {
   mode: ByobSyncMode;
@@ -272,7 +308,7 @@ export async function readByobSyncState(vaultRoot: string): Promise<ByobSyncStat
     raw = await readFile(statePathFor(vaultRoot), 'utf8');
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return { lastSyncAt: null, files: {} };
+      return { lastSyncAt: null, files: {}, binaries: {} };
     }
     throw error;
   }
@@ -280,21 +316,35 @@ export async function readByobSyncState(vaultRoot: string): Promise<ByobSyncStat
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     if (parsed?.format !== STATE_FORMAT || parsed?.version !== CONFIG_VERSION || typeof parsed.files !== 'object' || parsed.files === null) {
-      return { lastSyncAt: null, files: {} };
+      return { lastSyncAt: null, files: {}, binaries: {} };
     }
     return {
       lastSyncAt: typeof parsed.lastSyncAt === 'string' ? parsed.lastSyncAt : null,
       files: parsed.files as Record<string, ByobSyncFileState>,
+      binaries: parseBinaryState(parsed.binaries),
     };
   } catch {
-    return { lastSyncAt: null, files: {} };
+    return { lastSyncAt: null, files: {}, binaries: {} };
   }
+}
+
+function parseBinaryState(value: unknown): Record<string, ByobSyncFileState> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {};
+  const out: Record<string, ByobSyncFileState> = {};
+  for (const [path, entry] of Object.entries(value)) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue;
+    const record = entry as Record<string, unknown>;
+    if (typeof record.localHash === 'string' && typeof record.remoteHash === 'string') {
+      out[path] = { localHash: record.localHash, remoteHash: record.remoteHash };
+    }
+  }
+  return out;
 }
 
 async function writeByobSyncState(vaultRoot: string, state: ByobSyncState): Promise<void> {
   await writeFileAtomic(
     statePathFor(vaultRoot),
-    `${JSON.stringify({ format: STATE_FORMAT, version: CONFIG_VERSION, ...state }, null, 2)}\n`,
+    `${JSON.stringify({ format: STATE_FORMAT, version: CONFIG_VERSION, ...state, binaries: state.binaries ?? {} }, null, 2)}\n`,
   );
 }
 
@@ -325,8 +375,16 @@ async function collectLocalTextMap(local: LocalFsProvider): Promise<Map<string, 
   return map;
 }
 
-async function collectLocalAttachments(vaultRoot: string): Promise<Map<string, { size: number; hash: string }>> {
-  const root = join(vaultRoot, 'attachments');
+function isSyncableBinaryPath(path: string): boolean {
+  if (path.startsWith('attachments/')) return path.length > 'attachments/'.length;
+  if (!SYNC_TEXT_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))) return false;
+  const filename = path.split('/').at(-1) ?? '';
+  const dot = filename.lastIndexOf('.');
+  if (dot <= 0) return false;
+  return SYNC_BINARY_EXTENSIONS.has(filename.slice(dot).toLowerCase());
+}
+
+async function collectLocalBinaryMap(vaultRoot: string): Promise<Map<string, { size: number; hash: string }>> {
   const entries = new Map<string, { size: number; hash: string }>();
 
   async function walk(dir: string): Promise<void> {
@@ -343,8 +401,9 @@ async function collectLocalAttachments(vaultRoot: string): Promise<Map<string, {
       if (item.isDirectory()) {
         await walk(full);
       } else if (item.isFile()) {
-        const bytes = await readFile(full);
         const rel = relative(vaultRoot, full).replace(/\\/g, '/');
+        if (!isSyncableBinaryPath(rel)) continue;
+        const bytes = await readFile(full);
         const info = await stat(full);
         entries.set(rel, {
           size: info.size,
@@ -354,7 +413,10 @@ async function collectLocalAttachments(vaultRoot: string): Promise<Map<string, {
     }
   }
 
-  await walk(root);
+  await walk(join(vaultRoot, 'attachments'));
+  for (const prefix of SYNC_TEXT_PREFIXES) {
+    await walk(join(vaultRoot, prefix));
+  }
   return entries;
 }
 
@@ -364,7 +426,7 @@ function parseAttachmentsManifest(raw: string): Record<string, string> {
     if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
       const out: Record<string, string> = {};
       for (const [k, v] of Object.entries(parsed)) {
-        if (k.startsWith('attachments/') && typeof v === 'string') out[k] = v;
+        if (isSyncableBinaryPath(k) && typeof v === 'string') out[k] = v;
       }
       return out;
     }
@@ -488,44 +550,89 @@ export async function syncByobVault(
     }
   }
 
-  // Sync binary attachments using manifest hashes backed by the storage bucket.
-  const localAttachments = await collectLocalAttachments(vaultRoot);
+  // Sync binary assets (attachments and note-local images) through the bucket,
+  // tracking hashes locally so Git-style indicators stay network-free.
+  const localBinaries = await collectLocalBinaryMap(vaultRoot);
   const manifestMeta = remoteList.find((item) => item.path === ATTACHMENTS_MANIFEST_PATH);
   const remoteManifest = manifestMeta
     ? parseAttachmentsManifest(await provider.readFile(ATTACHMENTS_MANIFEST_PATH))
     : {};
+  const previousBinaries = previousState.binaries ?? {};
+  const nextBinaries: Record<string, ByobSyncFileState> = {};
   const nextManifest: Record<string, string> = { ...remoteManifest };
-  const attachmentPaths = new Set([
-    ...localAttachments.keys(),
+  const binaryPaths = new Set([
+    ...localBinaries.keys(),
     ...Object.keys(remoteManifest),
+    ...Object.keys(previousBinaries),
   ]);
 
-  for (const relPath of [...attachmentPaths].sort((a, b) => a.localeCompare(b))) {
-    const localEntry = localAttachments.get(relPath);
-    const remoteHash = remoteManifest[relPath];
+  for (const relPath of [...binaryPaths].sort((a, b) => a.localeCompare(b))) {
+    const localEntry = localBinaries.get(relPath);
+    const remoteHash = remoteManifest[relPath] ?? null;
     const localHash = localEntry?.hash ?? null;
-    if (localHash === (remoteHash ?? null)) continue;
+    const base = previousBinaries[relPath];
 
-    if ((mode === 'push' || resolutions[relPath] === 'keep-local' || (localHash !== null && remoteHash === undefined && mode !== 'pull'))) {
-      if (localHash !== null) {
-        const bytes = await readFile(join(vaultRoot, relPath));
-        await provider.uploadAttachment(relPath, bytes);
-        nextManifest[relPath] = localHash;
-        pushed.push(relPath);
+    if (localHash === remoteHash) {
+      if (localHash !== null) nextBinaries[relPath] = { localHash, remoteHash: localHash };
+      continue;
+    }
+
+    const explicitChoice = resolutions[relPath];
+    let action: 'push' | 'pull' | 'delete-local' | 'delete-remote' | 'conflict' | 'skip';
+
+    if (explicitChoice === 'skip') {
+      action = 'skip';
+    } else if (explicitChoice === 'keep-local' || mode === 'push') {
+      action = localHash === null ? 'delete-remote' : 'push';
+    } else if (explicitChoice === 'keep-remote' || mode === 'pull') {
+      action = remoteHash === null ? 'delete-local' : 'pull';
+    } else if (base === undefined) {
+      if (localHash !== null && remoteHash === null) action = 'push';
+      else if (remoteHash !== null && localHash === null) action = 'pull';
+      else action = 'conflict';
+    } else {
+      const localChanged = localHash !== base.localHash;
+      const remoteChanged = remoteHash !== base.remoteHash;
+      if (localChanged && !remoteChanged) {
+        action = localHash === null ? 'delete-remote' : 'push';
+      } else if (!localChanged && remoteChanged) {
+        action = remoteHash === null ? 'delete-local' : 'pull';
       } else {
-        await provider.deleteAttachment(relPath);
-        delete nextManifest[relPath];
-        deletedRemote.push(relPath);
+        action = 'conflict';
       }
-    } else if (remoteHash !== undefined && (mode === 'pull' || resolutions[relPath] === 'keep-remote' || localHash === null)) {
+    }
+
+    if (action === 'push') {
+      const bytes = await readFile(join(vaultRoot, relPath));
+      await provider.uploadAttachment(relPath, bytes);
+      nextManifest[relPath] = localHash!;
+      nextBinaries[relPath] = { localHash: localHash!, remoteHash: localHash! };
+      pushed.push(relPath);
+    } else if (action === 'pull') {
       const bytes = await provider.downloadAttachment(relPath);
       const target = join(vaultRoot, relPath);
       await mkdir(join(target, '..'), { recursive: true });
       await writeFileAtomic(target, bytes);
-      nextManifest[relPath] = remoteHash;
+      nextManifest[relPath] = remoteHash!;
+      nextBinaries[relPath] = { localHash: remoteHash!, remoteHash: remoteHash! };
       pulled.push(relPath);
-    } else if (localHash !== null && remoteHash !== undefined && mode === 'two-way') {
+    } else if (action === 'delete-remote') {
+      await provider.deleteAttachment(relPath);
+      delete nextManifest[relPath];
+      deletedRemote.push(relPath);
+    } else if (action === 'delete-local') {
+      try {
+        await unlink(join(vaultRoot, relPath));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+      delete nextManifest[relPath];
+      deletedLocal.push(relPath);
+    } else if (action === 'conflict') {
       conflicts.push({ path: relPath, localHash, remoteHash });
+      if (base !== undefined) nextBinaries[relPath] = base;
+    } else if (base !== undefined) {
+      nextBinaries[relPath] = base;
     }
   }
 
@@ -545,6 +652,7 @@ export async function syncByobVault(
   await writeByobSyncState(vaultRoot, {
     lastSyncAt: syncedAt,
     files: nextFilesState,
+    binaries: nextBinaries,
   });
 
   return {
@@ -596,6 +704,29 @@ export async function inspectByobLocalChanges(
     changes.push({ path, kind: 'deleted' });
   }
 
+  // Note-local images and attachments live in the bucket, not the text table,
+  // but still need Git-style indicators.
+  const trackedBinaries = state.binaries ?? {};
+  const localBinaries = await collectLocalBinaryMap(vaultRoot);
+  const sortedBinaries = [...localBinaries.entries()].sort(([a], [b]) => a.localeCompare(b));
+  for (const [path, meta] of sortedBinaries) {
+    const tracked = trackedBinaries[path];
+    if (tracked === undefined) {
+      added += 1;
+      changes.push({ path, kind: 'added' });
+    } else if (meta.hash !== tracked.localHash) {
+      modified += 1;
+      changes.push({ path, kind: 'modified' });
+    }
+  }
+  const deletedBinaries = Object.keys(trackedBinaries)
+    .filter((path) => !localBinaries.has(path))
+    .sort((a, b) => a.localeCompare(b));
+  for (const path of deletedBinaries) {
+    deleted += 1;
+    changes.push({ path, kind: 'deleted' });
+  }
+
   changes.sort((a, b) => a.path.localeCompare(b.path));
   return {
     modified,
@@ -604,4 +735,131 @@ export async function inspectByobLocalChanges(
     total: modified + added + deleted,
     changes,
   };
+}
+
+/**
+ * Manual ahead/behind comparison against Supabase. The caller decides when to
+ * run this; nothing here is polled in the background. Text diffs include a short
+ * preview on both sides so the UI can show them side by side before Push/Pull.
+ */
+export async function inspectByobRemoteDiff(
+  vaultRoot: string,
+  options?: { fetchImpl?: typeof fetch; provider?: SupabaseStorageProvider },
+): Promise<ByobRemoteCheck> {
+  let provider = options?.provider;
+  if (!provider) {
+    const config = await readByobConfig(vaultRoot);
+    if (!config || !config.enabled) {
+      throw new StorageError('INVALID_INPUT', 'BYOB Supabase sync is not configured or is disabled.');
+    }
+    provider = new SupabaseStorageProvider({
+      supabaseUrl: config.supabaseUrl,
+      anonKey: config.anonKey,
+      workspaceId: config.workspaceId,
+      fetchImpl: options?.fetchImpl,
+    });
+  }
+  const state = await readByobSyncState(vaultRoot);
+  const local = await LocalFsProvider.open(vaultRoot);
+  const [localText, localBinaries, remoteList] = await Promise.all([
+    collectLocalTextMap(local),
+    collectLocalBinaryMap(vaultRoot),
+    provider.listFiles(),
+  ]);
+  const remoteText = new Map<string, FileMeta>();
+  for (const file of remoteList) {
+    if (isSyncableTextPath(file.path)) remoteText.set(file.path, file);
+  }
+  const manifestMeta = remoteList.find((item) => item.path === ATTACHMENTS_MANIFEST_PATH);
+  const remoteManifest = manifestMeta
+    ? parseAttachmentsManifest(await provider.readFile(ATTACHMENTS_MANIFEST_PATH))
+    : {};
+
+  const ahead: ByobRemoteDiffEntry[] = [];
+  const behind: ByobRemoteDiffEntry[] = [];
+  const conflicts: ByobRemoteDiffEntry[] = [];
+  let unchanged = 0;
+  let previewBudget = REMOTE_PREVIEW_LIMIT;
+
+  const textPaths = new Set([
+    ...localText.keys(),
+    ...remoteText.keys(),
+    ...Object.keys(state.files).filter(isSyncableTextPath),
+  ]);
+  for (const path of [...textPaths].sort((a, b) => a.localeCompare(b))) {
+    const localHash = localText.get(path)?.contentHash ?? null;
+    const remoteHash = remoteText.get(path)?.contentHash ?? null;
+    const baseHash = state.files[path]?.localHash ?? null;
+    const result = classifyRemoteDiff(localHash, remoteHash, baseHash);
+    if (result === 'unchanged') {
+      unchanged += 1;
+      continue;
+    }
+    let localPreview: string | null = null;
+    let remotePreview: string | null = null;
+    if (previewBudget > 0) {
+      previewBudget -= 1;
+      if (localHash !== null) {
+        localPreview = await readFile(join(vaultRoot, path), 'utf8').then(truncatePreview).catch(() => null);
+      }
+      if (remoteHash !== null) {
+        remotePreview = await provider.readFile(path).then(truncatePreview).catch(() => null);
+      }
+    }
+    const entry: ByobRemoteDiffEntry = { path, state: result, localHash, remoteHash, baseHash, localPreview, remotePreview };
+    if (result === 'ahead') ahead.push(entry);
+    else if (result === 'behind') behind.push(entry);
+    else conflicts.push(entry);
+  }
+
+  const binaryPaths = new Set([
+    ...localBinaries.keys(),
+    ...Object.keys(remoteManifest),
+    ...Object.keys(state.binaries ?? {}),
+  ]);
+  for (const path of [...binaryPaths].sort((a, b) => a.localeCompare(b))) {
+    const localHash = localBinaries.get(path)?.hash ?? null;
+    const remoteHash = remoteManifest[path] ?? null;
+    const baseHash = state.binaries?.[path]?.localHash ?? null;
+    const result = classifyRemoteDiff(localHash, remoteHash, baseHash);
+    if (result === 'unchanged') {
+      unchanged += 1;
+      continue;
+    }
+    const entry: ByobRemoteDiffEntry = { path, state: result, localHash, remoteHash, baseHash, localPreview: null, remotePreview: null };
+    if (result === 'ahead') ahead.push(entry);
+    else if (result === 'behind') behind.push(entry);
+    else conflicts.push(entry);
+  }
+
+  return {
+    checkedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    lastSyncAt: state.lastSyncAt,
+    ahead,
+    behind,
+    conflicts,
+    unchanged,
+  };
+}
+
+function classifyRemoteDiff(
+  localHash: string | null,
+  remoteHash: string | null,
+  baseHash: string | null,
+): ByobRemoteDiffState | 'unchanged' {
+  if (localHash === remoteHash) return 'unchanged';
+  if (baseHash === null) {
+    if (localHash !== null && remoteHash === null) return 'ahead';
+    if (localHash === null && remoteHash !== null) return 'behind';
+    return 'conflict';
+  }
+  const localChanged = localHash !== baseHash;
+  const remoteChanged = remoteHash !== baseHash;
+  if (localChanged && !remoteChanged) return 'ahead';
+  if (!localChanged && remoteChanged) return 'behind';
+  return 'conflict';
+}
+
+function truncatePreview(value: string): string {
+  return value.length > REMOTE_PREVIEW_CHARS ? `${value.slice(0, REMOTE_PREVIEW_CHARS)}…` : value;
 }

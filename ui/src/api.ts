@@ -580,4 +580,8 @@ export const api = {
       body: jsonBody(input ?? {}),
     });
   },
+
+  checkByobRemote(): Promise<import('../../src/storage/byob-sync.js').ByobRemoteCheck> {
+    return request('/api/sync/byob/check');
+  },
 };

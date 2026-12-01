@@ -33,6 +33,7 @@ import {
   ensureDailyNote,
   exportVault as exportPortableVault,
   inspectByobLocalChanges,
+  inspectByobRemoteDiff,
   previewRestore,
   readByobConfig,
   readByobSyncState,
@@ -751,6 +752,19 @@ export function createLocalApiMiddleware(
         invalidateVaultCaches(vault);
       }
       return sendJson(res, 200, result);
+    }
+
+    if (method === 'GET' && path === '/api/sync/byob/check') {
+      const vault = await getVault();
+      try {
+        const diff = await inspectByobRemoteDiff(vault.root, { fetchImpl: options.byobFetch });
+        return sendJson(res, 200, diff);
+      } catch (error) {
+        if (isStorageError(error) && error.code === 'INVALID_INPUT') {
+          throw new ApiError(409, 'SYNC_NOT_CONFIGURED', 'Enable Supabase Online mode before checking remote changes.');
+        }
+        throw new ApiError(502, 'SYNC_CHECK_FAILED', error instanceof Error ? error.message : 'Remote change check failed.');
+      }
     }
 
     if (method === 'GET' && path === '/api/preferences/getting-started') {
