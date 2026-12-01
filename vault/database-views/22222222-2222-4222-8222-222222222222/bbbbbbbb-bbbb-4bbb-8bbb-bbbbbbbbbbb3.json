@@ -1,0 +1,27 @@
+{
+  "format": "nodus-database-view",
+  "version": 3,
+  "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3",
+  "databaseId": "22222222-2222-4222-8222-222222222222",
+  "name": "Bug Gallery",
+  "type": "gallery",
+  "settings": {},
+  "sort": {
+    "propertyId": "d0000002-0000-4000-8000-000000000007",
+    "direction": "desc"
+  },
+  "sorts": [
+    {
+      "propertyId": "d0000002-0000-4000-8000-000000000007",
+      "direction": "desc"
+    }
+  ],
+  "filters": [],
+  "visiblePropertyIds": [
+    "d0000002-0000-4000-8000-000000000001",
+    "d0000002-0000-4000-8000-000000000004",
+    "d0000002-0000-4000-8000-000000000002",
+    "d0000002-0000-4000-8000-000000000003",
+    "d0000002-0000-4000-8000-000000000005"
+  ]
+}

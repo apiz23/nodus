@@ -113,9 +113,15 @@ describe('M1 shared view data service', () => {
   });
 
   it('ignores an in-flight response that started before invalidation', async () => {
-    const gates = [deferred<UiDatabaseRowsResponse>(), deferred<UiDatabaseRowsResponse>()];
+    const first = deferred<UiDatabaseRowsResponse>();
+    const second = deferred<UiDatabaseRowsResponse>();
+    const gates = [first, second] as const;
     let call = 0;
-    const rowsLoader = vi.fn(() => gates[call++].promise);
+    const rowsLoader = vi.fn(() => {
+      const gate = gates[call++];
+      if (!gate) throw new Error('Unexpected extra rowsLoader call');
+      return gate.promise;
+    });
     const service = createViewDataService({ databases: async () => [database()], views: async () => views(), rows: rowsLoader });
 
     const stale = service.rows(DATABASE_ID);
@@ -123,8 +129,8 @@ describe('M1 shared view data service', () => {
     const fresh = service.rows(DATABASE_ID);
     expect(rowsLoader).toHaveBeenCalledTimes(2);
 
-    gates[0].resolve({ ...rows(), schemaHash: 'stale' });
-    gates[1].resolve({ ...rows(), schemaHash: 'fresh' });
+    first.resolve({ ...rows(), schemaHash: 'stale' });
+    second.resolve({ ...rows(), schemaHash: 'fresh' });
     const [staleResult, freshResult] = await Promise.all([stale, fresh]);
     expect(staleResult.schemaHash).toBe('stale');
     expect(freshResult.schemaHash).toBe('fresh');

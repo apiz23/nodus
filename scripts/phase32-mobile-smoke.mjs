@@ -9,6 +9,7 @@ const root = await mkdtemp(join(tmpdir(), 'nodus-phase32-mobile-'));
 const vault = join(root, 'vault');
 await mkdir(vault);
 process.env.NODUS_VAULT = vault;
+process.env.NODUS_PREFERENCES_PATH = join(root, 'preferences.json');
 process.env.NODUS_VAULT_ROOTS = root;
 let server;
 let browser;

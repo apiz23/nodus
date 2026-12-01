@@ -1,5 +1,4 @@
-import { DocumentPreview } from './editor/DocumentPreview';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { AlertCircle, Menu } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable';
@@ -18,6 +17,7 @@ import type { NotePropertyValue } from '../../src/properties/catalog';
 import type { NoteFilter, NoteFilterLogic } from '../../src/search/note-filters';
 import { api, ApiError } from './api';
 import { CommandPalette } from './CommandPalette';
+import { ErrorBoundary } from './ErrorBoundary';
 import { FocusModeBar } from './FocusModeBar';
 import {
   breadcrumbNavigationPatch,
@@ -28,21 +28,26 @@ import {
 import { RecentNotesDialog } from './RecentNotesDialog';
 import { ShortcutReferenceDialog } from './ShortcutReferenceDialog';
 import { DatabasesView } from './DatabasesView';
-import { TemplatesView } from './TemplatesView';
 import { Editor } from './Editor';
 import { DraftRecoveryDialog } from './editor/DraftRecoveryDialog';
 import { ConflictResolutionDialog, type NoteConflict } from './editor/ConflictResolutionDialog';
 import { ExternalChangeDialog, ExternalChangeNotice } from './editor/ExternalChangeDialog';
-import { DiscoveryView } from './DiscoveryView';
-import { GraphView } from './GraphView';
-import { InsightsView } from './InsightsView';
-import { SmartOrganizationView } from './SmartOrganizationView';
-import { TasksView } from './TasksView';
 import { GettingStartedGuide } from './GettingStartedGuide';
 import { DeleteDialog, RenameDialog } from './NoteDialogs';
 import { SettingsView } from './SettingsView';
-import { ConflictsView } from './ConflictsView';
 import { Sidebar } from './Sidebar';
+import { createQuickTask } from './quickCapture';
+import { extractProjectNames } from './projects';
+
+const DocumentPreview = lazy(() => import('./editor/DocumentPreview').then((module) => ({ default: module.DocumentPreview })));
+const TodayView = lazy(() => import('./TodayView').then((module) => ({ default: module.TodayView })));
+const ProjectHubView = lazy(() => import('./ProjectHubView').then((module) => ({ default: module.ProjectHubView })));
+const TemplatesView = lazy(() => import('./TemplatesView').then((module) => ({ default: module.TemplatesView })));
+const DiscoveryView = lazy(() => import('./DiscoveryView').then((module) => ({ default: module.DiscoveryView })));
+const GraphView = lazy(() => import('./GraphView').then((module) => ({ default: module.GraphView })));
+const InsightsView = lazy(() => import('./InsightsView').then((module) => ({ default: module.InsightsView })));
+const SmartOrganizationView = lazy(() => import('./SmartOrganizationView').then((module) => ({ default: module.SmartOrganizationView })));
+const TasksView = lazy(() => import('./TasksView').then((module) => ({ default: module.TasksView })));
 import { VaultOnboarding } from './VaultOnboarding';
 import { useNoteSearch } from './useNoteSearch';
 import { scheduleAutosave } from './scheduleAutosave';
@@ -105,7 +110,7 @@ function messageOf(error: unknown): string {
 
 export default function App() {
   const [workspaceDocument, setWorkspaceDocument] = useState<{ path: string; name: string } | null>(null);
-  const [view, setView] = useState<View>('notes');
+  const [view, setView] = useState<View>('today');
   const [taskNavigation, setTaskNavigation] = useState<{ noteId: string; line: number; sequence: number } | null>(null);
   const [status, setStatus] = useState<UiVaultStatus | null>(null);
   const [vaultSetup, setVaultSetup] = useState<UiVaultSetupState | null>(null);
@@ -125,6 +130,7 @@ export default function App() {
   const [databasesLoading, setDatabasesLoading] = useState(true);
   const [databasesError, setDatabasesError] = useState<string | null>(null);
   const [selectedDatabaseId, setSelectedDatabaseId] = useState<string | null>(null);
+  const [selectedProject, setSelectedProject] = useState<string | null>(null);
 
   const [query, setQuery] = useState('');
   const [searchRevision, setSearchRevision] = useState(0);
@@ -561,6 +567,7 @@ export default function App() {
     setModal(null);
     setModalError(null);
     setCommandOpen(false);
+    setSelectedProject(null);
     setView('notes');
     setSidebarOpen(false);
     await Promise.all([refreshNotes(), refreshDatabases()]);
@@ -912,6 +919,10 @@ export default function App() {
   }, [status?.vault.path]);
 
   const resolvedRecentNotes = resolveRecentNotes(recentEntries, notes);
+  const projects = extractProjectNames(notes);
+  const activeProject = selectedProject !== null && projects.includes(selectedProject)
+    ? selectedProject
+    : (projects[0] ?? selectedProject);
 
   useEffect(() => {
     const vaultKey = status?.vault.path ?? '';
@@ -1880,6 +1891,13 @@ export default function App() {
           onOpenGuide={() => setGettingStartedVisible(true)}
           switchingVault={vaultSwitching || pickingVault || openingVault}
           navigationLocked={vaultSwitching || pickingVault || openingVault || vaultWorkInFlight || folderMutationInFlightRef.current}
+          projects={projects}
+          selectedProject={activeProject}
+          onOpenProject={(projectName) => {
+            setSelectedProject(projectName);
+            setView('projects');
+            setSidebarOpen(false);
+          }}
         />
         </ResizablePanel>
       )}
@@ -1958,6 +1976,61 @@ export default function App() {
           </div>
         ) : null}
 
+        {view === 'today' ? (
+          <ErrorBoundary variant="panel" resetKey="today">
+            <Suspense fallback={<div className="p-6 text-sm text-muted-foreground" role="status">Loading Today…</div>}>
+              <TodayView
+                key={status?.vault.path ?? 'vault-loading'}
+                vaultKey={status?.vault.path ?? ''}
+                notes={notes}
+                databases={databases}
+                onOpenNote={(id) => { setWorkspaceDocument(null); void openNoteById(id); }}
+                onOpenDatabase={(id) => {
+                  if (id !== undefined) setSelectedDatabaseId(id);
+                  setView('databases');
+                }}
+                onVaultUpdated={async () => {
+                  await Promise.all([refreshNotes(true), refreshDatabases(), refreshStatus()]);
+                  setBacklinksRevision((value) => value + 1);
+                }}
+                onCreateNote={() => void createNote()}
+                onNoteCreated={(note) => {
+                  setNotes((current) => [...current.filter((item) => item.id !== note.id), note]);
+                  setSearchRevision((value) => value + 1);
+                }}
+                sidebarCollapsed={sidebarCollapsed}
+                onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        ) : null}
+
+        {view === 'projects' && activeProject !== null ? (
+          <ErrorBoundary variant="panel" resetKey={`project:${activeProject}`}>
+            <Suspense fallback={<div className="p-6 text-sm text-muted-foreground" role="status">Loading project…</div>}>
+              <ProjectHubView
+                key={`${status?.vault.path ?? 'vault-loading'}:${activeProject}`}
+                vaultKey={status?.vault.path ?? ''}
+                projectName={activeProject}
+                notes={notes}
+                databases={databases}
+                onOpenNote={(id) => { setWorkspaceDocument(null); void openNoteById(id); }}
+                onOpenDatabase={(id) => {
+                  if (id !== undefined) setSelectedDatabaseId(id);
+                  setView('databases');
+                }}
+                onCreateNoteInProject={(folderPath) => void createNote(folderPath)}
+                onVaultUpdated={async () => {
+                  await Promise.all([refreshNotes(true), refreshDatabases(), refreshStatus()]);
+                  setBacklinksRevision((value) => value + 1);
+                }}
+                sidebarCollapsed={sidebarCollapsed}
+                onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        ) : null}
+
         {view === 'notes' ? (
           <ExternalChangeNotice
             note={externalChange?.id === activeNote?.id ? externalChange : null}
@@ -1975,240 +2048,262 @@ export default function App() {
               <Button variant="outline" size="sm" onClick={() => setWorkspaceDocument(null)}>Back to note</Button>
               <h2 className="truncate font-medium">{workspaceDocument.name}</h2>
             </div>
-            <DocumentPreview key={workspaceDocument.path} {...workspaceDocument} />
+            <ErrorBoundary variant="panel" resetKey={workspaceDocument.path}>
+              <Suspense fallback={<div className="p-4 text-sm text-muted-foreground" role="status">Loading document preview…</div>}>
+                <DocumentPreview key={workspaceDocument.path} {...workspaceDocument} />
+              </Suspense>
+            </ErrorBoundary>
           </section>
         ) : view === 'notes' ? (
-          <Editor
-            note={activeNote}
-            notes={notes}
-            icon={draftIcon}
-            onIconChange={changePageIcon}
-            loading={noteLoading}
-            title={draftTitle}
-            body={draftBody}
-            dirty={dirty}
-            saveState={saveState}
-            error={editorError}
-            tagMutationBusy={tagMutationBusy}
-            tagMutationDisabled={dirty || saveState === 'saving' || tagMutationBusy || propertyMutationBusy || noteConflict?.noteId === activeNote?.id || externalChange?.id === activeNote?.id || vaultSwitching}
-            tagMutationDisabledReason={
-              dirty || saveState === 'saving' ? 'Save the note draft before changing tags.'
-                : propertyMutationBusy ? 'Wait for the property change to finish.'
-                : noteConflict?.noteId === activeNote?.id ? 'Resolve the note conflict before changing tags.'
-                  : externalChange?.id === activeNote?.id ? 'Reload or compare the external change before changing tags.'
-                    : vaultSwitching ? 'Wait for the vault switch to finish.' : undefined
-            }
-            focusMode={focusMode}
-            fullWidth={editorFullWidth}
-            onToggleWidth={() => setEditorFullWidth((value) => !value)}
-            layout={workspacePreferences.editor.layout}
-            editorMode={workspacePreferences.editor.mode}
-            splitRatio={workspacePreferences.editor.splitRatio}
-            onLayoutChange={setEditorLayout}
-            onEditorModeChange={setEditorMode}
-            onSplitRatioChange={(splitRatio) => {
-              const vault = activeVaultIdentity;
-              if (splitResizeTimerRef.current !== null) window.clearTimeout(splitResizeTimerRef.current);
-              splitResizeTimerRef.current = window.setTimeout(() => {
-                splitResizeTimerRef.current = null;
-                if (activeVaultIdentityRef.current !== vault) return;
-                updateWorkspacePreferences((current) => ({ ...current, editor: { ...current.editor, splitRatio } }));
-              }, 180);
-            }}
-            panels={workspacePreferences.panels}
-            sidebarCollapsed={sidebarCollapsed}
-            onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
-            onToggleFocus={() => setFocusMode((value) => !value)}
-            onTitleChange={(value) => {
-              draftRevisionRef.current += 1;
-              setDraftTitle(value);
-              setDirty(true);
-              setSaveState('idle');
-            }}
-            onBodyChange={(value) => {
-              draftRevisionRef.current += 1;
-              setDraftBody(value);
-              setDirty(true);
-              setSaveState('idle');
-            }}
-            onSave={() => void saveNote()}
-            onReload={() => void reloadNote()}
-            onRename={requestRename}
-            onDelete={() => {
-              if (activeNote !== null) void requestDeleteForNote(activeNote.id);
-            }}
-            onOpenNote={(id) => void openNoteById(id)}
-            onOpenAllNotes={() => navigateFromBreadcrumb(null)}
-            onOpenFolder={(path) => navigateFromBreadcrumb(path)}
-            onAddTag={(tag) => mutateActiveNoteTags({ type: 'add', tag })}
-            onRemoveTag={(tag) => mutateActiveNoteTags({ type: 'remove', tag })}
-            vaultIdentity={status?.vault.path ?? ''}
-            propertyMutationBusy={propertyMutationBusy}
-            propertyMutationDisabled={dirty || saveState === 'saving' || noteConflict?.noteId === activeNote?.id || externalChange?.id === activeNote?.id || vaultSwitching}
-            propertyMutationDisabledReason={
-              dirty || saveState === 'saving' ? 'Save the note draft before changing properties.'
-                : noteConflict?.noteId === activeNote?.id ? 'Resolve the note conflict before changing properties.'
-                  : externalChange?.id === activeNote?.id ? 'Reload or compare the external change before changing properties.'
-                    : vaultSwitching ? 'Wait for the vault switch to finish.' : undefined
-            }
-            onSetPropertyValue={(propertyId, value) => mutateActiveNoteProperty(propertyId, value)}
-            onUnsetPropertyValue={(propertyId) => mutateActiveNoteProperty(propertyId)}
-            onCatalogChanged={() => setSearchRevision((revision) => revision + 1)}
-            backlinksRevision={backlinksRevision}
-            taskNavigation={taskNavigation?.noteId === activeNote?.id ? taskNavigation : null}
-          />
+          <ErrorBoundary variant="panel" resetKey={activeNote?.id ?? 'no-note'}>
+            <Editor
+              note={activeNote}
+              notes={notes}
+              icon={draftIcon}
+              onIconChange={changePageIcon}
+              loading={noteLoading}
+              title={draftTitle}
+              body={draftBody}
+              dirty={dirty}
+              saveState={saveState}
+              error={editorError}
+              tagMutationBusy={tagMutationBusy}
+              tagMutationDisabled={dirty || saveState === 'saving' || tagMutationBusy || propertyMutationBusy || noteConflict?.noteId === activeNote?.id || externalChange?.id === activeNote?.id || vaultSwitching}
+              tagMutationDisabledReason={
+                dirty || saveState === 'saving' ? 'Save the note draft before changing tags.'
+                  : propertyMutationBusy ? 'Wait for the property change to finish.'
+                  : noteConflict?.noteId === activeNote?.id ? 'Resolve the note conflict before changing tags.'
+                    : externalChange?.id === activeNote?.id ? 'Reload or compare the external change before changing tags.'
+                      : vaultSwitching ? 'Wait for the vault switch to finish.' : undefined
+              }
+              focusMode={focusMode}
+              fullWidth={editorFullWidth}
+              onToggleWidth={() => setEditorFullWidth((value) => !value)}
+              layout={workspacePreferences.editor.layout}
+              editorMode={workspacePreferences.editor.mode}
+              splitRatio={workspacePreferences.editor.splitRatio}
+              onLayoutChange={setEditorLayout}
+              onEditorModeChange={setEditorMode}
+              onSplitRatioChange={(splitRatio) => {
+                const vault = activeVaultIdentity;
+                if (splitResizeTimerRef.current !== null) window.clearTimeout(splitResizeTimerRef.current);
+                splitResizeTimerRef.current = window.setTimeout(() => {
+                  splitResizeTimerRef.current = null;
+                  if (activeVaultIdentityRef.current !== vault) return;
+                  updateWorkspacePreferences((current) => ({ ...current, editor: { ...current.editor, splitRatio } }));
+                }, 180);
+              }}
+              panels={workspacePreferences.panels}
+              sidebarCollapsed={sidebarCollapsed}
+              onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
+              onToggleFocus={() => setFocusMode((value) => !value)}
+              onTitleChange={(value) => {
+                draftRevisionRef.current += 1;
+                setDraftTitle(value);
+                setDirty(true);
+                setSaveState('idle');
+              }}
+              onBodyChange={(value) => {
+                draftRevisionRef.current += 1;
+                setDraftBody(value);
+                setDirty(true);
+                setSaveState('idle');
+              }}
+              onSave={() => void saveNote()}
+              onReload={() => void reloadNote()}
+              onRename={requestRename}
+              onDelete={() => {
+                if (activeNote !== null) void requestDeleteForNote(activeNote.id);
+              }}
+              onOpenNote={(id) => void openNoteById(id)}
+              onOpenAllNotes={() => navigateFromBreadcrumb(null)}
+              onOpenFolder={(path) => navigateFromBreadcrumb(path)}
+              onAddTag={(tag) => mutateActiveNoteTags({ type: 'add', tag })}
+              onRemoveTag={(tag) => mutateActiveNoteTags({ type: 'remove', tag })}
+              vaultIdentity={status?.vault.path ?? ''}
+              propertyMutationBusy={propertyMutationBusy}
+              propertyMutationDisabled={dirty || saveState === 'saving' || noteConflict?.noteId === activeNote?.id || externalChange?.id === activeNote?.id || vaultSwitching}
+              propertyMutationDisabledReason={
+                dirty || saveState === 'saving' ? 'Save the note draft before changing properties.'
+                  : noteConflict?.noteId === activeNote?.id ? 'Resolve the note conflict before changing properties.'
+                    : externalChange?.id === activeNote?.id ? 'Reload or compare the external change before changing properties.'
+                      : vaultSwitching ? 'Wait for the vault switch to finish.' : undefined
+              }
+              onSetPropertyValue={(propertyId, value) => mutateActiveNoteProperty(propertyId, value)}
+              onUnsetPropertyValue={(propertyId) => mutateActiveNoteProperty(propertyId)}
+              onCatalogChanged={() => setSearchRevision((revision) => revision + 1)}
+              backlinksRevision={backlinksRevision}
+              taskNavigation={taskNavigation?.noteId === activeNote?.id ? taskNavigation : null}
+            />
+          </ErrorBoundary>
         ) : null}
 
         {view === 'tasks' ? (
-          <TasksView
-            key={status?.vault.path ?? 'vault-loading'}
-            vaultIdentity={status?.vault.path ?? ''}
-            revision={backlinksRevision}
-            onOpenTask={(noteId, line) => void openNoteById(noteId, true, line)}
-            sidebarCollapsed={sidebarCollapsed}
-            onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
-          />
+          <ErrorBoundary variant="panel" resetKey="tasks">
+            <Suspense fallback={<div className="p-6 text-sm text-muted-foreground" role="status">Loading tasks…</div>}>
+              <TasksView
+                key={status?.vault.path ?? 'vault-loading'}
+                vaultIdentity={status?.vault.path ?? ''}
+                revision={backlinksRevision}
+                onOpenTask={(noteId, line) => void openNoteById(noteId, true, line)}
+                sidebarCollapsed={sidebarCollapsed}
+                onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
+              />
+            </Suspense>
+          </ErrorBoundary>
         ) : null}
 
         {view === 'discovery' ? (
-          <DiscoveryView
-            key={status?.vault.path ?? 'vault-loading'}
-            revision={backlinksRevision}
-            onOpenNote={(id) => void openNoteById(id)}
-            onCreated={async () => { await Promise.all([refreshNotes(true), refreshStatus()]); setBacklinksRevision((value) => value + 1); }}
-            onRepaired={async () => { await Promise.all([refreshNotes(true), refreshStatus()]); setBacklinksRevision((value) => value + 1); }}
-            sidebarCollapsed={sidebarCollapsed}
-            onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
-          />
+          <ErrorBoundary variant="panel" resetKey="discovery">
+            <Suspense fallback={<div className="p-6 text-sm text-muted-foreground" role="status">Loading discovery…</div>}>
+              <DiscoveryView
+                key={status?.vault.path ?? 'vault-loading'}
+                revision={backlinksRevision}
+                onOpenNote={(id) => void openNoteById(id)}
+                onCreated={async () => { await Promise.all([refreshNotes(true), refreshStatus()]); setBacklinksRevision((value) => value + 1); }}
+                onRepaired={async () => { await Promise.all([refreshNotes(true), refreshStatus()]); setBacklinksRevision((value) => value + 1); }}
+                sidebarCollapsed={sidebarCollapsed}
+                onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
+              />
+            </Suspense>
+          </ErrorBoundary>
         ) : null}
 
         {view === 'graph' ? (
-          <GraphView
-            key={status?.vault.path ?? 'vault-loading'}
-            revision={backlinksRevision}
-            initialNoteId={selectedNoteId}
-            vaultKey={status?.vault.path ?? 'no-vault'}
-            onOpenNote={(id) => void openNoteById(id)}
-            sidebarCollapsed={sidebarCollapsed}
-            onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
-          />
+          <ErrorBoundary variant="panel" resetKey="graph">
+            <Suspense fallback={<div className="p-6 text-sm text-muted-foreground" role="status">Loading graph…</div>}>
+              <GraphView
+                key={status?.vault.path ?? 'vault-loading'}
+                revision={backlinksRevision}
+                initialNoteId={selectedNoteId}
+                vaultKey={status?.vault.path ?? 'no-vault'}
+                onOpenNote={(id) => void openNoteById(id)}
+                sidebarCollapsed={sidebarCollapsed}
+                onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
+              />
+            </Suspense>
+          </ErrorBoundary>
         ) : null}
 
         {view === 'insights' ? (
-          <InsightsView
-            key={status?.vault.path ?? 'vault-loading'}
-            revision={backlinksRevision}
-            onOpenNote={(id) => void openNoteById(id)}
-            onOpenDiscovery={() => setView('discovery')}
-            onOpenGraph={(id) => {
-              if (id !== undefined) setSelectedNoteId(id);
-              setView('graph');
-            }}
-            sidebarCollapsed={sidebarCollapsed}
-            onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
-          />
+          <ErrorBoundary variant="panel" resetKey="insights">
+            <Suspense fallback={<div className="p-6 text-sm text-muted-foreground" role="status">Loading insights…</div>}>
+              <InsightsView
+                key={status?.vault.path ?? 'vault-loading'}
+                revision={backlinksRevision}
+                onOpenNote={(id) => void openNoteById(id)}
+                onOpenDiscovery={() => setView('discovery')}
+                onOpenGraph={(id) => {
+                  if (id !== undefined) setSelectedNoteId(id);
+                  setView('graph');
+                }}
+                sidebarCollapsed={sidebarCollapsed}
+                onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
+              />
+            </Suspense>
+          </ErrorBoundary>
         ) : null}
 
         {view === 'organization' ? (
-          <SmartOrganizationView
-            key={status?.vault.path ?? 'vault-loading'}
-            vaultIdentity={status?.vault.path ?? ''}
-            revision={backlinksRevision}
-            onOpenNote={(id) => void openNoteById(id)}
-            onChanged={async () => {
-              await refreshNotes(true);
-              setBacklinksRevision((value) => value + 1);
-              setSearchRevision((value) => value + 1);
-            }}
-            sidebarCollapsed={sidebarCollapsed}
-            onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
-          />
+          <ErrorBoundary variant="panel" resetKey="organization">
+            <Suspense fallback={<div className="p-6 text-sm text-muted-foreground" role="status">Loading organization…</div>}>
+              <SmartOrganizationView
+                key={status?.vault.path ?? 'vault-loading'}
+                vaultIdentity={status?.vault.path ?? ''}
+                revision={backlinksRevision}
+                onOpenNote={(id) => void openNoteById(id)}
+                onChanged={async () => {
+                  await refreshNotes(true);
+                  setBacklinksRevision((value) => value + 1);
+                  setSearchRevision((value) => value + 1);
+                }}
+                sidebarCollapsed={sidebarCollapsed}
+                onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
+              />
+            </Suspense>
+          </ErrorBoundary>
         ) : null}
 
         {view === 'databases' ? (
-          <DatabasesView
-            key={status?.vault.path ?? 'vault-loading'}
-            vaultKey={status?.vault.path}
-            onNoteCreated={(note) => {
-              setNotes((current) => [...current.filter((item) => item.id !== note.id), note]);
-              setSearchRevision((value) => value + 1);
-            }}
-            databases={databases}
-            notes={notes}
-            loading={databasesLoading}
-            error={databasesError}
-            selectedId={selectedDatabaseId}
-            onSelect={setSelectedDatabaseId}
-            onRetry={() => void refreshDatabases()}
-            onDatabaseSaved={(database, created, selectCreated) => {
-              setDatabases((current) => created
-                ? [...current, database].sort((left, right) => left.name.localeCompare(right.name))
-                : current.map((item) => item.id === database.id ? database : item));
-              if (created && selectCreated) setSelectedDatabaseId(database.id);
-            }}
-            onOpenNote={(id) => void openNoteById(id)}
-            sidebarCollapsed={sidebarCollapsed}
-            onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
-            openAutomationsRequest={automationsRequest}
-            onOpenAutomationsRequestHandled={() => setAutomationsRequest(0)}
-          />
+          <ErrorBoundary variant="panel" resetKey="databases">
+            <DatabasesView
+              key={status?.vault.path ?? 'vault-loading'}
+              vaultKey={status?.vault.path}
+              onNoteCreated={(note) => {
+                setNotes((current) => [...current.filter((item) => item.id !== note.id), note]);
+                setSearchRevision((value) => value + 1);
+              }}
+              databases={databases}
+              notes={notes}
+              loading={databasesLoading}
+              error={databasesError}
+              selectedId={selectedDatabaseId}
+              onSelect={setSelectedDatabaseId}
+              onRetry={() => void refreshDatabases()}
+              onDatabaseSaved={(database, created, selectCreated) => {
+                setDatabases((current) => created
+                  ? [...current, database].sort((left, right) => left.name.localeCompare(right.name))
+                  : current.map((item) => item.id === database.id ? database : item));
+                if (created && selectCreated) setSelectedDatabaseId(database.id);
+              }}
+              onOpenNote={(id) => void openNoteById(id)}
+              sidebarCollapsed={sidebarCollapsed}
+              onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
+              openAutomationsRequest={automationsRequest}
+              onOpenAutomationsRequestHandled={() => setAutomationsRequest(0)}
+            />
+          </ErrorBoundary>
         ) : null}
 
         {view === 'templates' && status !== null && !vaultSwitching ? (
-          <TemplatesView
-            key={status.vault.path}
-            vaultPath={status.vault.path}
-            databases={databases}
-            onApplied={() => { void Promise.all([refreshNotes(true), refreshDatabases()]); }}
-            sidebarCollapsed={sidebarCollapsed}
-            onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
-          />
-        ) : null}
-
-
-        {view === 'conflicts' ? (
-          <ConflictsView
-            sidebarCollapsed={sidebarCollapsed}
-            onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
-            onOpenDocument={(kind, id) => {
-              if (kind === 'note') { setView('notes'); void openNoteById(id); }
-              else { setSelectedDatabaseId(id); setView('databases'); }
-            }}
-          />
+          <ErrorBoundary variant="panel" resetKey="templates">
+            <Suspense fallback={<div className="p-6 text-sm text-muted-foreground" role="status">Loading templates…</div>}>
+              <TemplatesView
+                key={status.vault.path}
+                vaultPath={status.vault.path}
+                databases={databases}
+                onApplied={() => { void Promise.all([refreshNotes(true), refreshDatabases()]); }}
+                sidebarCollapsed={sidebarCollapsed}
+                onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
+              />
+            </Suspense>
+          </ErrorBoundary>
         ) : null}
 
         {view === 'settings' ? (
-          <SettingsView
-            status={status}
-            loading={statusLoading}
-            error={statusError}
-            onRefresh={() => void refreshStatus()}
-            onPickVault={() => void chooseVault()}
-            picking={pickingVault}
-            vaultPathDraft={vaultPathDraft}
-            onVaultPathDraftChange={setVaultPathDraft}
-            onOpenVault={() => void openVaultPath()}
-            openingVault={openingVault}
-            theme={theme}
-            onToggleTheme={toggleTheme}
-            onRestored={() => {
-              setBacklinksRevision((value) => value + 1);
-              void Promise.all([refreshNotes(true), refreshDatabases(), refreshStatus()]);
-            }}
-            onVaultWorkChange={setVaultWorkInFlight}
-            sidebarCollapsed={sidebarCollapsed}
-            onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
-            workspacePreferences={workspacePreferences}
-            workspacePreferencesReady={workspacePreferencesReady}
-            workspacePreferencesIssue={workspacePreferencesIssue}
-            workspacePresetUndo={workspacePresetUndo}
-            onWorkspacePreferencesChange={(next) => persistWorkspacePreferences(next)}
-            onApplyWorkspacePreset={applyWorkspacePreset}
-            onUndoWorkspacePreset={undoWorkspacePreset}
-            onResetWorkspace={resetWorkspace}
-            focusSection={settingsFocusSection}
-            onFocusSectionConsumed={() => setSettingsFocusSection(null)}
-          />
+          <ErrorBoundary variant="panel" resetKey="settings">
+            <SettingsView
+              status={status}
+              loading={statusLoading}
+              error={statusError}
+              onRefresh={() => void refreshStatus()}
+              onPickVault={() => void chooseVault()}
+              picking={pickingVault}
+              vaultPathDraft={vaultPathDraft}
+              onVaultPathDraftChange={setVaultPathDraft}
+              onOpenVault={() => void openVaultPath()}
+              openingVault={openingVault}
+              theme={theme}
+              onToggleTheme={toggleTheme}
+              onRestored={() => {
+                setBacklinksRevision((value) => value + 1);
+                void Promise.all([refreshNotes(true), refreshDatabases(), refreshStatus()]);
+              }}
+              onVaultWorkChange={setVaultWorkInFlight}
+              sidebarCollapsed={sidebarCollapsed}
+              onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
+              workspacePreferences={workspacePreferences}
+              workspacePreferencesReady={workspacePreferencesReady}
+              workspacePreferencesIssue={workspacePreferencesIssue}
+              workspacePresetUndo={workspacePresetUndo}
+              onWorkspacePreferencesChange={(next) => persistWorkspacePreferences(next)}
+              onApplyWorkspacePreset={applyWorkspacePreset}
+              onUndoWorkspacePreset={undoWorkspacePreset}
+              onResetWorkspace={resetWorkspace}
+              focusSection={settingsFocusSection}
+              onFocusSectionConsumed={() => setSettingsFocusSection(null)}
+            />
+          </ErrorBoundary>
         ) : null}
       </main>
       </ResizablePanel>
@@ -2233,6 +2328,11 @@ export default function App() {
         onOpenDatabase={(id) => {
           setSelectedDatabaseId(id);
           setView('databases');
+        }}
+        projects={projects}
+        onOpenProject={(projectName) => {
+          setSelectedProject(projectName);
+          setView('projects');
         }}
         onOpenFolder={(path) => {
           setView('notes');
@@ -2265,6 +2365,28 @@ export default function App() {
         onOpenAutomations={() => {
           setView('databases');
           setAutomationsRequest((value) => value + 1);
+        }}
+        selectedProject={view === 'projects' ? activeProject : null}
+        onQuickAppendDaily={async (text) => {
+          const { note } = await api.appendDailyNote({ text });
+          await Promise.all([refreshNotes(true), refreshDatabases(), refreshStatus()]);
+          setSearchRevision((value) => value + 1);
+          setBacklinksRevision((value) => value + 1);
+          if (activeNote?.id === note.id && !dirty) {
+            setActiveNote(note);
+            baseNoteRef.current = note;
+            setDraftTitle(note.title);
+            setDraftBody(note.body);
+          }
+          window.dispatchEvent(new Event('nodus:quick-capture'));
+        }}
+        onQuickCreateTask={async (input) => {
+          const { note } = await createQuickTask(databases, input);
+          setNotes((current) => [...current.filter((item) => item.id !== note.id), note]);
+          await Promise.all([refreshNotes(true), refreshDatabases(), refreshStatus()]);
+          setSearchRevision((value) => value + 1);
+          setBacklinksRevision((value) => value + 1);
+          window.dispatchEvent(new Event('nodus:quick-capture'));
         }}
       />
 

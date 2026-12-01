@@ -2,7 +2,7 @@ import { hasBlockingRowIssues } from './database-table';
 import type { ReactNode } from 'react';
 import { useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { CalendarClock, ChevronLeft, ChevronRight, Pencil, Plus } from 'lucide-react';
+import { CalendarClock, ChevronLeft, ChevronRight, PanelRightOpen, Pencil, Plus } from 'lucide-react';
 import { isDerivedProperty } from '../../src/database/schema.js';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -23,13 +23,17 @@ export interface LayoutProps {
   visibleProperties: Property[];
   disabled: boolean;
   onOpen: (id: string) => void;
+  onPeek?: (id: string) => void;
   onEdit: (row: UiDatabaseRow, property: Property) => void;
   formatValue: (property: Property, value: unknown) => string;
 }
 
-function NoteCard({ row, property, visibleProperties, disabled, onOpen, onEdit, formatValue, renderValue }: Omit<LayoutProps, 'rows'> & { row: UiDatabaseRow }) {
+function NoteCard({ row, property, visibleProperties, disabled, onOpen, onPeek, onEdit, formatValue, renderValue }: Omit<LayoutProps, 'rows'> & { row: UiDatabaseRow }) {
   return <article aria-label={row.title} className="min-w-0 rounded-md border bg-card p-3">
-    <Button data-note-open={row.noteId} variant="link" size="sm" className="h-auto max-w-full justify-start whitespace-normal p-0 text-left" onClick={() => onOpen(row.noteId)}>{row.title}</Button>
+    <div className="flex items-start justify-between gap-1.5">
+      <Button data-note-open={row.noteId} variant="link" size="sm" className="h-auto min-w-0 flex-1 justify-start whitespace-normal p-0 text-left" onClick={() => onOpen(row.noteId)}>{row.title}</Button>
+      {onPeek ? <Button type="button" size="icon-xs" variant="ghost" className="shrink-0" aria-label={`Side peek ${row.title}`} title="Side peek" onClick={() => onPeek(row.noteId)}><PanelRightOpen /></Button> : null}
+    </div>
     {visibleProperties.length ? <dl className="my-2 flex flex-col gap-1 text-xs">{visibleProperties.map((item) => <div key={item.id} className="min-w-0"><dt className="text-muted-foreground">{item.name}</dt><dd className="break-words">{renderValue ? renderValue(row, item) : formatValue(item, row.values[item.id])}</dd></div>)}</dl> : null}
     {row.issues.length ? <Badge variant="destructive">Needs attention</Badge> : null}
     <Button size="xs" variant="outline" className="mt-2" disabled={disabled || hasBlockingRowIssues(row)} aria-label={`${property.type === 'select' ? 'Move' : 'Change date for'} ${row.title}`} onClick={() => onEdit(row, property)}>{property.type === 'select' ? 'Move card' : 'Change date'}</Button>
@@ -113,7 +117,10 @@ export function ListView(props: Omit<LayoutProps, 'property'> & { groupProperty?
               <Badge variant="secondary">{item.group.rows.length}</Badge>
             </div> : <article aria-label={item.row.title} className="flex min-w-0 flex-col gap-2 border-b px-3 py-3 sm:flex-row sm:items-start sm:gap-4">
               <div className="min-w-0 flex-1">
-                <Button data-note-open={item.row.noteId} variant="link" size="sm" className="h-auto max-w-full justify-start whitespace-normal break-words p-0 text-left font-medium" title={item.row.title} onClick={() => props.onOpen(item.row.noteId)}>{item.row.title}</Button>
+                <div className="flex items-start gap-1.5">
+                  <Button data-note-open={item.row.noteId} variant="link" size="sm" className="h-auto min-w-0 max-w-full justify-start whitespace-normal break-words p-0 text-left font-medium" title={item.row.title} onClick={() => props.onOpen(item.row.noteId)}>{item.row.title}</Button>
+                  {props.onPeek ? <Button type="button" size="icon-xs" variant="ghost" className="shrink-0" aria-label={`Side peek ${item.row.title}`} title="Side peek" onClick={() => props.onPeek!(item.row.noteId)}><PanelRightOpen /></Button> : null}
+                </div>
                 <div className="truncate text-[10px] text-muted-foreground" title={item.row.path}>{item.row.path}</div>
               </div>
               {props.visibleProperties.length ? <dl className="grid min-w-0 flex-1 grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2 lg:grid-cols-3">
@@ -245,7 +252,10 @@ export function GalleryView(props: Omit<LayoutProps, 'property'> & { maxCards?: 
         {cards.map((row) => <article key={row.noteId} role="listitem" aria-label={row.title} className="min-w-0 overflow-hidden rounded-md border bg-card">
           <div aria-hidden="true" className="flex h-28 items-center justify-center border-b bg-muted/30 text-xs text-muted-foreground">No preview</div>
           <div className="min-w-0 p-3">
-            <Button data-note-open={row.noteId} variant="link" size="sm" className="h-auto max-w-full justify-start whitespace-normal p-0 text-left font-medium" onClick={() => props.onOpen(row.noteId)}>{row.title}</Button>
+            <div className="flex items-start justify-between gap-1.5">
+              <Button data-note-open={row.noteId} variant="link" size="sm" className="h-auto min-w-0 flex-1 justify-start whitespace-normal p-0 text-left font-medium" onClick={() => props.onOpen(row.noteId)}>{row.title}</Button>
+              {props.onPeek ? <Button type="button" size="icon-xs" variant="ghost" className="shrink-0" aria-label={`Side peek ${row.title}`} title="Side peek" onClick={() => props.onPeek!(row.noteId)}><PanelRightOpen /></Button> : null}
+            </div>
             {props.visibleProperties.length ? <dl className="mt-2 flex min-w-0 flex-col gap-1 text-xs">{props.visibleProperties.map((property) => {
               const value = props.renderValue ? props.renderValue(row, property) : props.formatValue(property, row.values[property.id]);
               return <div key={property.id} className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-2"><dt className="truncate text-muted-foreground">{property.name}</dt><dd className="min-w-0 break-words">{value}</dd></div>;

@@ -31,6 +31,7 @@ export class SnapshotReconciler<T> {
   private periodic?: ReturnType<typeof setTimeout>;
   private debounce?: ReturnType<typeof setTimeout>;
   private restart?: ReturnType<typeof setTimeout>;
+  private watcherFailures = 0;
   private disposed = false;
   lastStartedAt?: number;
   lastCompletedAt?: number;
@@ -85,6 +86,7 @@ export class SnapshotReconciler<T> {
           this.lastDurationMs = Math.max(0, this.lastCompletedAt - this.lastStartedAt);
           if (this.disposed) throw new Error('Vault snapshot service has been disposed.');
           if (generation !== this.generation) continue;
+          if (this.watcher !== undefined) this.watcherFailures = 0;
           this.value = next;
           this.stateValue = 'valid';
           return next;
@@ -129,6 +131,7 @@ export class SnapshotReconciler<T> {
     try {
       const create = this.options.watch ?? ((root, listener) => watchFileSystem(root, { recursive: true }, listener));
       watcher = create(this.root, (event, filename) => {
+        this.watcherFailures = 0;
         // Rename events include file replacement and directory changes, including
         // extensionless folders that may contain Markdown files. Treat them as
         // relevant unless the path is explicitly hidden/internal.
@@ -149,11 +152,14 @@ export class SnapshotReconciler<T> {
     this.stateValue = 'dirty';
     this.invalidate();
     if (this.restart === undefined) {
+      this.watcherFailures += 1;
+      const baseDelay = this.options.restartMs ?? 1_000;
+      const delay = Math.min(30_000, baseDelay * 2 ** Math.min(this.watcherFailures - 1, 10));
       this.restart = this.clock().setTimeout(() => {
         this.restart = undefined;
         this.startWatcher();
         void this.reconcile().catch(() => undefined);
-      }, this.options.restartMs ?? 1_000);
+      }, delay);
     }
   }
 

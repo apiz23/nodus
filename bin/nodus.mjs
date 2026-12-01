@@ -1,0 +1,137 @@
+#!/usr/bin/env node
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, stat } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { formatCliHelp, parseCliArgs } from './cli-config.mjs';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const packageRoot = resolve(here, '..');
+
+function openInBrowser(url) {
+  const command = process.platform === 'darwin'
+    ? { bin: 'open', args: [url] }
+    : process.platform === 'win32'
+      ? { bin: 'cmd', args: ['/c', 'start', '', url] }
+      : { bin: 'xdg-open', args: [url] };
+  try {
+    const child = spawn(command.bin, command.args, { detached: true, stdio: 'ignore' });
+    child.unref();
+  } catch {
+    // Non-fatal: the URL is still printed to stdout.
+  }
+}
+
+async function resolveFolder(targetPath, createIfMissing) {
+  let info;
+  try {
+    info = await stat(targetPath);
+  } catch {
+    if (!createIfMissing) {
+      throw new Error(`Workspace folder does not exist: ${targetPath}\nPass --create to initialize it.`);
+    }
+    await mkdir(targetPath, { recursive: true });
+    return targetPath;
+  }
+  if (!info.isDirectory()) {
+    throw new Error(`Workspace path is not a folder: ${targetPath}`);
+  }
+  return targetPath;
+}
+
+async function main() {
+  let options;
+  try {
+    options = parseCliArgs(process.argv.slice(2));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    console.error('Run "nodus --help" for usage.');
+    process.exitCode = 2;
+    return;
+  }
+
+  if (options.help) {
+    process.stdout.write(formatCliHelp());
+    return;
+  }
+
+  if (options.version) {
+    const pkg = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'));
+    process.stdout.write(`${pkg.version}\n`);
+    return;
+  }
+
+  let workspacePath;
+  try {
+    workspacePath = await resolveFolder(options.targetFolder, options.create);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+    return;
+  }
+
+  process.env.NODUS_VAULT = workspacePath;
+  process.env.NODUS_VAULT_ROOTS = workspacePath;
+  if (!options.autoSeed) {
+    process.env.NODUS_NO_AUTO_SEED = '1';
+  }
+
+  const configFile = join(packageRoot, 'ui/vite.config.ts');
+  const distIndex = join(packageRoot, 'dist/index.html');
+  const usePreview = !options.devMode && existsSync(distIndex);
+  const { createServer, preview } = await import('vite');
+
+  let closeHandle;
+  let actualPort;
+
+  if (usePreview) {
+    const server = await preview({
+      configFile,
+      preview: {
+        host: options.host,
+        port: options.port,
+        strictPort: false,
+      },
+    });
+    const addr = server.httpServer?.address();
+    actualPort = typeof addr === 'object' && addr !== null ? addr.port : options.port;
+    closeHandle = () => new Promise((resolveClose) => server.httpServer.close(() => resolveClose()));
+  } else {
+    const server = await createServer({
+      configFile,
+      server: {
+        host: options.host,
+        port: options.port,
+        strictPort: false,
+      },
+    });
+    await server.listen();
+    const addr = server.httpServer?.address();
+    actualPort = typeof addr === 'object' && addr !== null ? addr.port : options.port;
+    closeHandle = () => server.close();
+  }
+
+  const origin = `http://${options.host}:${actualPort}`;
+  process.env.NODUS_ALLOWED_ORIGINS = `${origin},http://localhost:${actualPort}`;
+  const appUrl = `${origin}/app`;
+
+  process.stdout.write(`Nodus running at ${appUrl}\n`);
+  process.stdout.write(`Workspace: ${workspacePath}\n`);
+
+  if (options.openBrowser) {
+    openInBrowser(appUrl);
+  }
+
+  const shutdown = async () => {
+    await closeHandle().catch(() => {});
+    process.exit(0);
+  };
+  process.once('SIGINT', () => { void shutdown(); });
+  process.once('SIGTERM', () => { void shutdown(); });
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+});

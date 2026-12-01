@@ -7,7 +7,7 @@ import type { LinkableNote } from '../src/links/wikilink';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { MarkdownPreview } from '@/editor/MarkdownPreview';
 import { EmbeddedBody, EmbeddedViewTable } from '@/embeds/EmbeddedDatabaseView';
-import { findEmbeddedView, parseNodusViewDirective, serializeNodusViewDirective } from '@/embeds/nodusView';
+import { findEmbeddedView, parseNodusViewDirective, resolveInlineEmbedFilters, serializeNodusViewDirective } from '@/embeds/nodusView';
 
 const DATABASE = '11111111-1111-4111-8111-111111111111';
 const VIEW = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1';
@@ -181,5 +181,41 @@ describe('embedded layout fallbacks', () => {
     expect(html).toContain('cannot be rendered here');
     expect(html).toContain('Timeline views are not supported');
     expect(html).not.toContain('<table');
+  });
+});
+
+describe('nodus-view inline filter overrides', () => {
+  it('parses repeatable filter lines and resolves option labels while overriding saved filters', () => {
+    const body = `database: ${DATABASE}\nview: ${VIEW}\nfilter: Status = Done\nfilter: Version contains v1.1`;
+    const parsed = parseNodusViewDirective(body);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.spec.filters).toEqual([
+      { property: 'Status', operator: 'equals', value: 'Done' },
+      { property: 'Version', operator: 'contains', value: 'v1.1' },
+    ]);
+
+    const versionProp: Property = { id: 'ver', name: 'Version', type: 'text' };
+    const statusProp: Property = {
+      id: 'status',
+      name: 'Status',
+      type: 'select',
+      options: [
+        { id: 'opt-open', name: 'Open' },
+        { id: 'opt-done', name: 'Done' },
+      ],
+    };
+    const merged = resolveInlineEmbedFilters(
+      parsed.spec.filters,
+      [statusProp, versionProp],
+      [{ id: 'saved-1', propertyId: 'status', operator: 'is', value: 'opt-open' }],
+    );
+    expect(merged).toEqual([
+      { id: 'inline:status', propertyId: 'status', operator: 'is', value: 'opt-done' },
+      { id: 'inline:ver', propertyId: 'ver', operator: 'contains', value: 'v1.1' },
+    ]);
+
+    const roundTrip = serializeNodusViewDirective(parsed.spec);
+    expect(parseNodusViewDirective(roundTrip)).toEqual(parsed);
   });
 });

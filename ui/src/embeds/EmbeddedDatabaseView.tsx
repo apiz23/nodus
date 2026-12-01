@@ -11,7 +11,7 @@ import { CalendarView, GalleryView, KanbanView, ListView } from '@/DatabaseLayou
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { findEmbeddedView, type NodusViewSpec } from './nodusView';
+import { findEmbeddedView, resolveInlineEmbedFilters, type NodusViewSpec } from './nodusView';
 import { resolveEmbedLayout, type EmbedLayout } from './embedLayout';
 import { EMBED_BOARD_CARD_LIMIT, EMBED_BOARD_COLUMN_LIMIT, EMBED_GALLERY_CARD_LIMIT, EMBED_UNDATED_LIMIT } from './embedLimits';
 import { viewDataService } from './viewDataService';
@@ -197,7 +197,8 @@ export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '' }: Props) 
           return;
         }
         const sorts = saved.view.sorts !== undefined && saved.view.sorts.length > 0 ? saved.view.sorts : [saved.view.sort];
-        const rows = selectDatabaseRows(rowData.rows, database.properties, saved.view.filters, sorts);
+        const effectiveFilters = resolveInlineEmbedFilters(spec.filters, database.properties, saved.view.filters);
+        const rows = selectDatabaseRows(rowData.rows, database.properties, effectiveFilters, sorts);
         const propertyById = new Map(database.properties.map((property) => [property.id, property]));
         const visible = saved.view.visiblePropertyIds.length > 0
           ? saved.view.visiblePropertyIds.flatMap((id) => propertyById.get(id) ?? [])
@@ -217,7 +218,7 @@ export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '' }: Props) 
       }
     })();
     return () => { active = false; };
-  }, [spec.databaseId, spec.viewId, reload, vaultIdentity]);
+  }, [spec.databaseId, spec.viewId, spec.filters, reload, vaultIdentity]);
 
   const specLabel = useMemo(() => `database ${spec.databaseId.slice(0, 8)}… / view ${spec.viewId.slice(0, 8)}…`, [spec.databaseId, spec.viewId]);
 
@@ -253,6 +254,7 @@ export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '' }: Props) 
         <span className="text-sm font-medium">{state.databaseName}</span>
         <span className="text-xs text-muted-foreground">/ {state.view.name}</span>
         <Badge variant="outline" className="capitalize">{state.layout.kind === 'unsupported' ? state.layout.requested : state.layout.kind}</Badge>
+        {spec.filters && spec.filters.length > 0 ? <Badge variant="outline">{spec.filters.length} inline {spec.filters.length === 1 ? 'filter' : 'filters'}</Badge> : null}
         {state.layout.kind === 'kanban' || state.layout.kind === 'gallery' ? <Badge variant="outline" title="Renders a bounded preview; open the database for every record.">Experimental preview</Badge> : null}
         <Badge variant="secondary" className="ml-auto tabular-nums">{state.total} {state.total === 1 ? 'row' : 'rows'}</Badge>
         <Badge variant="outline">Read-only</Badge>

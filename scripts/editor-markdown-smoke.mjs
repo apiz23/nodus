@@ -5,8 +5,11 @@ import { join } from 'node:path';
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 
-const root = await mkdtemp(join(tmpdir(), 'nodus-markdown-'));
+const workspaceRoot = await mkdtemp(join(tmpdir(), 'nodus-markdown-'));
+const root = join(workspaceRoot, 'vault');
+await mkdir(root, { recursive: true });
 process.env.NODUS_VAULT = root;
+process.env.NODUS_PREFERENCES_PATH = join(workspaceRoot, 'preferences.json');
 let server, browser;
 try {
   server = await createServer({ configFile: 'ui/vite.config.ts', server: { port: 0, strictPort: false } });
@@ -278,7 +281,9 @@ try {
   assert.equal((await editor()).text, '~~hello~~' + original.slice(5));
   await page.getByRole('button', { name: 'Live', exact: true }).click();
   await page.locator('.cm-strikethrough').waitFor();
-  await page.getByTitle('Save note (Ctrl/Cmd+S)').click();
+  if (await page.getByTitle('Save note (Ctrl/Cmd+S)').isEnabled()) {
+    await page.keyboard.press(`${mod}+s`);
+  }
   await page.getByText('Saved', { exact: true }).waitFor();
   const saved = (await request(`/notes/${note.id}`)).note;
   assert.equal(saved.id, note.id);
@@ -453,5 +458,5 @@ try {
 } finally {
   await browser?.close();
   await server?.close();
-  await rm(root, { recursive: true, force: true });
+  await rm(workspaceRoot, { recursive: true, force: true });
 }

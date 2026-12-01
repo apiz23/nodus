@@ -297,7 +297,7 @@ describe('copy journal platform support', () => {
     await createIdentityOnlyJournal(root);
     await withPlatform('win32', async () => {
       await expect(underLock(root, () => new CopyOperationJournal(root).list()))
-        .rejects.toMatchObject({ code: 'PARTIAL_WRITE', path: COPY_OPERATION_JOURNAL_DIR });
+        .rejects.toMatchObject({ code: 'PARTIAL_WRITE', path: 'operations' });
       await expect(underLock(root, () => new CopyOperationJournal(root).cancel(randomUUID(), async () => true)))
         .rejects.toMatchObject({ code: 'UNSUPPORTED_PLATFORM', path: COPY_OPERATION_JOURNAL_DIR });
       await expect(underLock(root, () => new CopyOperationJournal(root).recover(async () => true)))

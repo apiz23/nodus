@@ -88,31 +88,10 @@ export {
   type StorageIssueCode,
   type VaultEntry,
   type VaultStorage,
+  type FileMeta,
+  type VaultStorageProvider,
+  LocalFsProvider,
 } from './storage/index.js';
-export {
-  SyncClient,
-  SyncHttpError,
-  type PairResult,
-  type SyncClientOptions,
-} from './sync/client.js';
-export {
-  SyncStateStore,
-  type ApplyLedgerEntry,
-  type DocumentState,
-  type OutboxOperation,
-} from './sync/state.js';
-export type {
-  ChangeInput,
-  ChangeRecord,
-  DocumentContent,
-  DocumentKind,
-  DocumentRef,
-  MutationResult,
-  PullResponse,
-  SnapshotPage,
-  SyncIdentity,
-  VaultIdentity,
-} from './sync/contracts.js';
 
 export { buildLinkIndex, createLinkIndexCache, type LinkIndex, type IndexedLink, type IndexedNote } from './links/link-index.js';
 export { graphFromLinkIndex, type GraphNode, type GraphEdge, type GraphUnresolvedLink, type NoteGraph } from './links/graph.js';

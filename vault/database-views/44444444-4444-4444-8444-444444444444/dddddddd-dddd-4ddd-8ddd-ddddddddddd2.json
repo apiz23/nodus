@@ -1,0 +1,28 @@
+{
+  "format": "nodus-database-view",
+  "version": 3,
+  "id": "dddddddd-dddd-4ddd-8ddd-ddddddddddd2",
+  "databaseId": "44444444-4444-4444-8444-444444444444",
+  "name": "Run History Calendar",
+  "type": "calendar",
+  "settings": {
+    "startDatePropertyId": "d0000004-0000-4000-8000-000000000004"
+  },
+  "sort": {
+    "propertyId": "d0000004-0000-4000-8000-000000000004",
+    "direction": "desc"
+  },
+  "sorts": [
+    {
+      "propertyId": "d0000004-0000-4000-8000-000000000004",
+      "direction": "desc"
+    }
+  ],
+  "filters": [],
+  "visiblePropertyIds": [
+    "d0000004-0000-4000-8000-000000000001",
+    "d0000004-0000-4000-8000-000000000002",
+    "d0000004-0000-4000-8000-000000000003",
+    "d0000004-0000-4000-8000-000000000009"
+  ]
+}

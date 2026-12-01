@@ -17,7 +17,7 @@ const steps: { icon: typeof FileText; title: string; detail: string; view: View;
 
 export function GettingStartedGuide({ onNavigate, onDismiss }: GettingStartedGuideProps) {
   return (
-    <section className="mx-4 my-3 rounded-lg border bg-card p-4 sm:mx-6" aria-labelledby="getting-started-title">
+    <section className="mx-4 my-3 max-h-[38vh] shrink-0 overflow-y-auto rounded-lg border bg-card p-4 sm:mx-6 sm:max-h-none sm:overflow-visible" aria-labelledby="getting-started-title">
       <div className="flex items-start gap-3">
         <BookOpen className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         <div className="min-w-0 flex-1">
