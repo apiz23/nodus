@@ -650,8 +650,8 @@ export function createLocalApiMiddleware(
     if (method === 'PUT' && path === '/api/sync/byob') {
       const body = await readJson(req);
       requireAllowedKeys(body, ['supabaseUrl', 'anonKey', 'workspaceId', 'enabled'], 'request');
-      if (typeof body.supabaseUrl !== 'string' || body.supabaseUrl.trim() === '') {
-        throw new ApiError(400, 'INVALID_INPUT', 'supabaseUrl must be a non-empty string.');
+      if (body.supabaseUrl !== undefined && typeof body.supabaseUrl !== 'string') {
+        throw new ApiError(400, 'INVALID_INPUT', 'supabaseUrl must be a string.');
       }
       if (body.anonKey !== undefined && typeof body.anonKey !== 'string') {
         throw new ApiError(400, 'INVALID_INPUT', 'anonKey must be a string.');
@@ -664,7 +664,7 @@ export function createLocalApiMiddleware(
       }
       const vault = await getVault();
       const saved = await saveByobConfig(vault.root, {
-        supabaseUrl: body.supabaseUrl,
+        ...(body.supabaseUrl === undefined ? {} : { supabaseUrl: body.supabaseUrl }),
         ...(body.anonKey === undefined ? {} : { anonKey: body.anonKey }),
         ...(body.workspaceId === undefined ? {} : { workspaceId: body.workspaceId }),
         ...(body.enabled === undefined ? {} : { enabled: body.enabled }),

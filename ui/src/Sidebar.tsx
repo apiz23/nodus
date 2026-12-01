@@ -5,15 +5,18 @@ import {
   Sparkles,
   ChevronDown,
   CircleHelp,
+  Cloud,
   Database,
   Compass,
   FileText,
   FolderClosed,
   FolderKanban,
   FolderOpen,
+  HardDrive,
   ListTodo,
   Moon,
   Network,
+  RefreshCw,
   Search,
   Settings,
   CopyPlus,
@@ -142,6 +145,9 @@ interface SidebarProps {
   projects?: readonly string[];
   selectedProject?: string | null;
   onOpenProject?: (projectName: string) => void;
+  onSwitchStorageMode?: (mode: 'local' | 'online') => void;
+  onSyncNow?: () => void;
+  syncingNow?: boolean;
 }
 
 const paletteShortcut = shortcutLabel(shortcutById('command-palette').binding, detectPlatform());
@@ -214,7 +220,11 @@ export function Sidebar({
   projects,
   selectedProject = null,
   onOpenProject,
+  onSwitchStorageMode,
+  onSyncNow,
+  syncingNow = false,
 }: SidebarProps) {
+  const isOnline = status?.sync.status === 'connected';
   const discoveredProjects = projects ?? extractProjectNames(notes);
   const compact = collapsed && !open;
   const closeButtonRef = useRef<HTMLButtonElement>(null);
@@ -294,7 +304,10 @@ export function Sidebar({
           {compact ? null : (
             <div className="min-w-0 leading-tight">
               <div className="truncate text-[13px] font-semibold tracking-tight">Nodus</div>
-              <div className="truncate text-[10.5px] text-muted-foreground">Local workspace</div>
+              <div className="flex items-center gap-1 truncate text-[10.5px] text-muted-foreground">
+                <span className={cn('size-1.5 shrink-0 rounded-full', isOnline ? 'bg-success' : 'bg-muted-foreground/60')} aria-hidden="true" />
+                <span className="truncate">{isOnline ? 'Supabase · Online' : 'Local workspace'}</span>
+              </div>
             </div>
           )}
           <Button
@@ -338,13 +351,40 @@ export function Sidebar({
               {compact ? null : <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />}
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" side={compact ? 'right' : 'bottom'} className="w-56">
+          <DropdownMenuContent align="start" side={compact ? 'right' : 'bottom'} className="w-60">
             <DropdownMenuLabel className="font-normal">
               <span className="block truncate font-medium text-foreground">{status?.vault.name ?? 'Current vault'}</span>
               <span className="mt-0.5 block truncate font-mono text-[10px] text-muted-foreground" title={status?.vault.path}>
                 {status?.vault.path ?? 'Waiting for local storage'}
               </span>
             </DropdownMenuLabel>
+            <DropdownMenuSeparator />
+            {isOnline ? (
+              <>
+                <DropdownMenuItem
+                  disabled={navigationLocked || syncingNow}
+                  onSelect={() => { onSyncNow?.(); }}
+                >
+                  <RefreshCw className={syncingNow ? 'animate-spin' : undefined} />
+                  {syncingNow ? 'Syncing with Supabase…' : 'Sync now with Supabase'}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  disabled={navigationLocked || syncingNow}
+                  onSelect={() => { onSwitchStorageMode?.('local'); }}
+                >
+                  <HardDrive />
+                  Switch to Local only
+                </DropdownMenuItem>
+              </>
+            ) : (
+              <DropdownMenuItem
+                disabled={navigationLocked || syncingNow}
+                onSelect={() => { onSwitchStorageMode ? onSwitchStorageMode('online') : onView('settings'); }}
+              >
+                <Cloud />
+                Switch to Supabase (Online)
+              </DropdownMenuItem>
+            )}
             <DropdownMenuSeparator />
             <DropdownMenuItem disabled={navigationLocked} onSelect={onOpenAnotherVault}>
               <FolderOpen />
