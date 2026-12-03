@@ -379,6 +379,9 @@ export interface UiUpdateNoteTagsResponse {
 
 export type UiFolderImpact = FolderImpact;
 export type UiAttachment = VaultAttachment;
+/** Read-only standalone HTML file discovered in the vault. */
+export type UiHtmlDocument = import('./html-documents.js').HtmlDocumentSummary;
+export type UiHtmlDocumentContent = import('./html-documents.js').HtmlDocument;
 
 export interface UiSaveNoteInput {
   title: string;
