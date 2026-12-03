@@ -2,9 +2,11 @@
   "name": "nodus",
   "version": "0.1.0",
   "description": "Local-first, Markdown-native knowledge workspace: portable notes, typed databases, local storage, and a local React UI.",
+  "author": "Nodus",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
+  "main": "dist-electron/main.mjs",
   "bin": {
     "nodus": "./bin/nodus.mjs"
   },
@@ -15,6 +17,11 @@
     "dev": "node scripts/check-node.mjs && vite --config ui/vite.config.ts",
     "build": "vite build --config ui/vite.config.ts",
     "preview": "node scripts/check-node.mjs && vite preview --config ui/vite.config.ts",
+    "electron:build": "node scripts/build-electron.mjs",
+    "electron:start": "pnpm build && pnpm electron:build && electron .",
+    "electron:dev": "node scripts/check-node.mjs && node scripts/dev-electron.mjs",
+    "electron:pack": "pnpm build && pnpm electron:build && electron-builder --dir",
+    "electron:dist": "pnpm build && pnpm electron:build && electron-builder",
     "bench:search": "vitest run benchmark/search-performance.benchmark.ts",
     "bench:databases": "vitest run benchmark/database-rows.benchmark.ts benchmark/database-query.benchmark.ts benchmark/formula-evaluation.benchmark.ts benchmark/relation-backlinks.benchmark.ts",
     "bench:graph": "vitest run benchmark/graph.benchmark.ts",
@@ -30,7 +37,7 @@
     "test:mobile": "node scripts/phase32-mobile-smoke.mjs",
     "test:import-export": "node scripts/workspace-customization-smoke.mjs",
     "test:notion-parity": "node scripts/notion-parity-smoke.mjs",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.ui.json --noEmit"
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.ui.json --noEmit && tsc -p tsconfig.electron.json --noEmit"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.1",
@@ -57,6 +64,9 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
     "playwright": "1.49.0",
     "shadcn": "^4.22.1",
     "tailwindcss": "^4.3.3",

@@ -201,12 +201,18 @@ export const api = {
     return request<{ completed: boolean }>('/api/preferences/getting-started', { method: 'PUT', body: jsonBody({ completed }) });
   },
 
-  createDefaultVault(): Promise<UiVaultStatus> {
-    return request<UiVaultStatus>('/api/vault/default', { method: 'POST' });
+  createDefaultVault(options?: { seedDemo?: boolean }): Promise<UiVaultStatus> {
+    return request<UiVaultStatus>('/api/vault/default', {
+      method: 'POST',
+      ...(options?.seedDemo === undefined ? {} : { body: jsonBody({ seedDemo: options.seedDemo }) }),
+    });
   },
 
-  pickVault(): Promise<UiVaultPickResult> {
-    return request<UiVaultPickResult>('/api/vault/pick', { method: 'POST' });
+  pickVault(options?: { seedDemo?: boolean }): Promise<UiVaultPickResult> {
+    return request<UiVaultPickResult>('/api/vault/pick', {
+      method: 'POST',
+      ...(options?.seedDemo === undefined ? {} : { body: jsonBody({ seedDemo: options.seedDemo }) }),
+    });
   },
 
   openVault(input: UiOpenVaultInput): Promise<UiVaultStatus> {

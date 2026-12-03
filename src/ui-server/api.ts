@@ -538,27 +538,53 @@ export function createLocalApiMiddleware(
     return status;
   };
 
-  const switchVault = (selected: string): Promise<UiVaultStatus> => activateVault(selected, { create: false, persist: options.interactiveStartup === true });
-
-  const createDefaultVault = async (): Promise<UiVaultStatus> => {
-    await ensureStartup();
-    return activateVault(defaultVaultPath, { create: true, persist: options.interactiveStartup === true });
+  const applyVaultSeedPreference = async (vault: FileSystemVault, seedDemo?: boolean): Promise<void> => {
+    if (seedDemo === undefined) return;
+    if (seedDemo) {
+      const result = await seedStarterWorkspace(vault.root);
+      if (result.seeded) {
+        invalidateVaultCaches(vault);
+      }
+      autoSeededRoots.add(vault.root);
+      return;
+    }
+    // Explicitly skip automatic starter seeding for this empty vault.
+    autoSeededRoots.add(vault.root);
   };
 
-  const chooseVault = async (): Promise<UiVaultPickResult> => {
+  const switchVault = async (selected: string, seedDemo?: boolean): Promise<UiVaultStatus> => {
+    const status = await activateVault(selected, { create: false, persist: options.interactiveStartup === true });
+    if (seedDemo !== undefined) {
+      await applyVaultSeedPreference(await getVault(), seedDemo);
+      return buildStatus(await getVault());
+    }
+    return status;
+  };
+
+  const createDefaultVault = async (seedDemo?: boolean): Promise<UiVaultStatus> => {
+    await ensureStartup();
+    const status = await activateVault(defaultVaultPath, { create: true, persist: options.interactiveStartup === true });
+    if (seedDemo !== undefined) {
+      await applyVaultSeedPreference(await getVault(), seedDemo);
+      return buildStatus(await getVault());
+    }
+    return status;
+  };
+
+  const chooseVault = async (seedDemo?: boolean): Promise<UiVaultPickResult> => {
     await ensureStartup();
     const selected = await chooseFolder();
     if (selected === null) return { canceled: true };
-    return { canceled: false, status: await switchVault(selected) };
+    return { canceled: false, status: await switchVault(selected, seedDemo) };
   };
 
-  const openVault = async (selected: string): Promise<UiVaultStatus> => {
+  const openVault = async (selected: string, seedDemo?: boolean): Promise<UiVaultStatus> => {
     await ensureStartup();
     if (!isAbsolute(selected)) {
       throw new ApiError(400, 'INVALID_VAULT', 'Vault path must be absolute.');
     }
     await assertVaultAllowed(selected, activeVaultPath ?? defaultVaultPath);
-    return switchVault(selected);
+    return switchVault(selected, seedDemo);
   };
 
   const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -1039,16 +1065,21 @@ export function createLocalApiMiddleware(
     }
 
     if (method === 'POST' && path === '/api/vault/pick') {
-      return sendJson(res, 200, await chooseVault());
+      const body = req.headers['content-type']?.toLowerCase().startsWith('application/json') ? await readJson(req) : {};
+      const seedDemo = optionalBoolean(body.seedDemo, 'seedDemo');
+      return sendJson(res, 200, await chooseVault(seedDemo));
     }
 
     if (method === 'POST' && path === '/api/vault/default') {
-      return sendJson(res, 200, await createDefaultVault());
+      const body = req.headers['content-type']?.toLowerCase().startsWith('application/json') ? await readJson(req) : {};
+      const seedDemo = optionalBoolean(body.seedDemo, 'seedDemo');
+      return sendJson(res, 200, await createDefaultVault(seedDemo));
     }
 
     if (method === 'POST' && path === '/api/vault/open') {
       const body = await readJson(req);
-      return sendJson(res, 200, await openVault(requireString(body.path, 'path')));
+      const seedDemo = optionalBoolean(body.seedDemo, 'seedDemo');
+      return sendJson(res, 200, await openVault(requireString(body.path, 'path'), seedDemo));
     }
 
     if (method === 'GET' && path === '/api/notes') {
@@ -2955,6 +2986,14 @@ function normalizeTitle(value: unknown, allowDefault = true): string {
 function requireString(value: unknown, field: string): string {
   if (typeof value !== 'string') {
     throw new ApiError(400, 'INVALID_INPUT', `${field} must be a string`);
+  }
+  return value;
+}
+
+function optionalBoolean(value: unknown, field: string): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'boolean') {
+    throw new ApiError(400, 'INVALID_INPUT', `${field} must be a boolean`);
   }
   return value;
 }
