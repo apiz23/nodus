@@ -2253,6 +2253,17 @@
   color: var(--foreground);
 }
 
+.nl-get-button--ink-outline {
+  border-color: rgb(247 244 233 / 0.28);
+  background: transparent;
+  color: var(--nl-inv-fg);
+}
+
+.nl-get-button--ink-outline:hover {
+  background: rgb(247 244 233 / 0.1);
+  color: var(--nl-inv-fg);
+}
+
 .nl-get-note {
   margin: 0;
   font-size: 0.7rem;

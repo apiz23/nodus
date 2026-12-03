@@ -474,7 +474,7 @@ function Hero({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> }) {
             </a>
           </Button>
         </div>
-        <p className="nl-hero-meta">Desktop app (macOS) · Plain Markdown · Sheet / Dialog / Full-screen DBs · Optional BYO-Supabase sync</p>
+        <p className="nl-hero-meta">Desktop app (macOS &amp; Windows) · Plain Markdown · Sheet / Dialog / Full-screen DBs · Optional BYO-Supabase sync</p>
         <div className="nl-mobile-preview">
           <EditorFigure compact />
           <figcaption>An example local workspace. Every row still opens a Markdown note.</figcaption>
@@ -1039,7 +1039,7 @@ function DownloadSection() {
             <h2 id="download-title" className="nl-h2">Run it on your desktop or from any folder.</h2>
           </div>
           <p className="nl-copy">
-            Install the native macOS app, or open any folder of Markdown notes with the CLI.
+            Install the desktop app for macOS or Windows, or open any folder of Markdown notes with the CLI.
             Same local-first vault everywhere — no account, no conversion, no lock-in.
           </p>
         </div>
@@ -1048,7 +1048,7 @@ function DownloadSection() {
           <article className="nl-get-card nl-get-card--ink" data-reveal>
             <div className="nl-get-top">
               <span className="nl-get-icon"><Laptop className="size-4" aria-hidden="true" /></span>
-              <Badge variant="outline" className="nl-get-tag">macOS · v0.1.0</Badge>
+              <Badge variant="outline" className="nl-get-tag">macOS &amp; Windows · v0.1.0</Badge>
             </div>
             <h3 className="nl-get-title">Desktop app</h3>
             <p className="nl-get-copy">
@@ -1065,11 +1065,18 @@ function DownloadSection() {
               <Button asChild className="nl-get-button">
                 <a href={RELEASES_URL} target="_blank" rel="noreferrer">
                   <Download data-icon="inline-start" aria-hidden="true" />
+                  Download for Windows (.exe)
+                  <ArrowUpRight data-icon="inline-end" aria-hidden="true" />
+                </a>
+              </Button>
+              <Button asChild variant="outline" className="nl-get-button nl-get-button--ink-outline">
+                <a href={RELEASES_URL} target="_blank" rel="noreferrer">
+                  <Download data-icon="inline-start" aria-hidden="true" />
                   Download for macOS (.dmg)
                   <ArrowUpRight data-icon="inline-end" aria-hidden="true" />
                 </a>
               </Button>
-              <p className="nl-get-note">macOS preview build · Your vault stays where you put it.</p>
+              <p className="nl-get-note">Windows (Setup &amp; portable .exe) and macOS (.dmg) · Your vault stays where you put it.</p>
             </div>
           </article>
 
@@ -1110,9 +1117,9 @@ function DownloadSection() {
               <span className="nl-get-icon"><Monitor className="size-4" aria-hidden="true" /></span>
               <Badge variant="outline" className="nl-get-tag">Coming next</Badge>
             </div>
-            <h3 className="nl-get-title">Windows &amp; Linux app</h3>
+            <h3 className="nl-get-title">Linux app</h3>
             <p className="nl-get-copy">
-              Dedicated desktop builds are next on the roadmap. They read the exact same portable
+              Dedicated Linux desktop packages (AppImage &amp; .deb) are next on the roadmap. They read the exact same portable
               Markdown, JSON, and attachments — nothing to migrate.
             </p>
             <ul className="nl-get-list">
@@ -1127,7 +1134,7 @@ function DownloadSection() {
                   <ArrowUpRight data-icon="inline-end" aria-hidden="true" />
                 </a>
               </Button>
-              <p className="nl-get-note">We&rsquo;ll publish the first Windows and Linux builds on GitHub.</p>
+              <p className="nl-get-note">We&rsquo;ll publish the first Linux builds on GitHub.</p>
             </div>
           </article>
         </div>
@@ -1251,7 +1258,7 @@ function LandingFooter() {
               <Button asChild variant="outline" className="nl-footer-ghost h-12 focus-visible:ring-background focus-visible:ring-offset-2 focus-visible:ring-offset-[#000000]">
                 <a href={RELEASES_URL} target="_blank" rel="noreferrer">
                   <Download data-icon="inline-start" aria-hidden="true" />
-                  Download for macOS
+                  Download desktop app
                   <ArrowUpRight data-icon="inline-end" aria-hidden="true" />
                 </a>
               </Button>

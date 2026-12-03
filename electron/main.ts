@@ -10,7 +10,9 @@ const { app, BrowserWindow: ElectronBrowserWindow, dialog, nativeTheme, shell } 
 const here = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(here, '..');
 const preloadPath = join(here, 'preload.cjs');
-const iconPath = join(appRoot, 'build', 'icon.png');
+const winIconPath = join(appRoot, 'build', 'icon.ico');
+const pngIconPath = join(appRoot, 'build', 'icon.png');
+const iconPath = process.platform === 'win32' && existsSync(winIconPath) ? winIconPath : pngIconPath;
 
 const LIGHT_SURFACE_BG = '#fbfaf7';
 const DARK_SURFACE_BG = '#1c1b19';
@@ -127,6 +129,7 @@ function createMainWindow(targetUrl: string, expectedOrigin: string): BrowserWin
           width: 980,
           height: 740,
           title: 'Nodus Preview',
+          ...(existsSync(iconPath) ? { icon: iconPath } : {}),
           backgroundColor: currentBackgroundColor(),
           webPreferences: {
             contextIsolation: true,
@@ -218,6 +221,9 @@ const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
+  if (process.platform === 'win32') {
+    app.setAppUserModelId('com.nodus.desktop');
+  }
   app.setName('Nodus');
 
   app.on('second-instance', () => {
