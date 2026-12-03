@@ -65,7 +65,10 @@ function WorkspaceDocuments({ onOpenDocument }: { onOpenDocument: (document: Wor
   useEffect(() => {
     if (!open) return;
     let active = true;
-    void Promise.all([api.attachments(), api.htmlDocuments()]).then(([{ attachments }, { documents: htmlDocuments }]) => {
+    void Promise.all([
+      api.attachments(),
+      typeof api.htmlDocuments === 'function' ? api.htmlDocuments() : Promise.resolve({ documents: [] }),
+    ]).then(([{ attachments }, { documents: htmlDocuments }]) => {
       if (!active) return;
       const attachmentDocs: WorkspaceDocument[] = attachments
         .filter(({ name }) => /\.(pdf|docx)$/i.test(name))

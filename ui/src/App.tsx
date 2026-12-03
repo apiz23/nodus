@@ -833,7 +833,7 @@ export default function App() {
         api.notes(),
         api.databases(),
         api.folders(),
-        api.htmlDocuments(),
+        typeof api.htmlDocuments === 'function' ? api.htmlDocuments() : Promise.resolve({ documents: [] }),
       ]);
       const guide = await api.gettingStartedCompleted().catch(() => ({ completed: false }));
       if (!cancelled && vaultRequest === vaultRequestRef.current) setGettingStartedVisible(!guide.completed);
