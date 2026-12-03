@@ -174,6 +174,13 @@ export interface StructuredSupabaseSyncCounts {
   views: number;
 }
 
+export interface SupabaseWorkspacePurgeResult {
+  workspaceId: string;
+  deletedFiles: number;
+  deletedAttachments: number;
+  structuredTablesCleared: boolean;
+}
+
 interface SupabaseFileRow {
   workspace_id?: string;
   path: string;
@@ -725,6 +732,131 @@ export class SupabaseStorageProvider implements VaultStorageProvider {
       databases: snapshot.databases.length,
       rows: snapshot.rows.length,
       views: snapshot.views.length,
+    };
+  }
+
+  /**
+   * Deletes a single mirrored note row from `nodus_notes` (cascading any
+   * `nodus_database_rows` referencing it). Returns `false` if structured tables
+   * are not provisioned yet.
+   */
+  async deleteStructuredNoteByPath(relativePath: string): Promise<boolean> {
+    const normalized = normalizeRelativePath(relativePath);
+    const response = await this.fetchFn(
+      this.tableUrl(
+        'nodus_notes',
+        new URLSearchParams({
+          workspace_id: `eq.${this.workspaceId}`,
+          path: `eq.${normalized}`,
+        }),
+      ),
+      { method: 'DELETE', headers: this.headers() },
+    ).catch(() => null);
+    if (!response) return false;
+    if (response.status === 404) return false;
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      if (detail.includes('PGRST205') || detail.includes('42P01')) return false;
+      throw new StorageError(
+        'STORAGE_FAILURE',
+        `Structured note delete failed (${response.status}) for "${normalized}": ${detail || response.statusText}`,
+        { path: normalized },
+      );
+    }
+    return true;
+  }
+
+  /**
+   * Lists all attachment object paths stored under `${workspaceId}/` in the
+   * configured Supabase Storage bucket. Returns paths relative to the workspace.
+   */
+  async listAttachmentPaths(): Promise<string[]> {
+    const results: string[] = [];
+    const listUrl = `${this.baseUrl}/storage/v1/object/list/${encodeURIComponent(this.bucketName)}`;
+
+    const walk = async (prefix: string, relativePrefix: string): Promise<void> => {
+      let offset = 0;
+      const limit = 100;
+      for (;;) {
+        const response = await this.fetchFn(listUrl, {
+          method: 'POST',
+          headers: this.headers({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            prefix,
+            limit,
+            offset,
+            sortBy: { column: 'name', order: 'asc' },
+          }),
+        }).catch(() => null);
+        if (!response || !response.ok) return;
+        const entries = await response.json().catch(() => null);
+        if (!Array.isArray(entries) || entries.length === 0) return;
+
+        for (const raw of entries) {
+          if (!raw || typeof raw !== 'object') continue;
+          const entry = raw as { name?: unknown; id?: unknown };
+          if (typeof entry.name !== 'string' || entry.name === '' || entry.name === '.emptyFolderPlaceholder') continue;
+          const childRel = relativePrefix === '' ? entry.name : `${relativePrefix}/${entry.name}`;
+          const childPrefix = `${prefix}/${entry.name}`;
+          if (entry.id === null || entry.id === undefined) {
+            await walk(childPrefix, childRel);
+          } else {
+            results.push(childRel);
+          }
+        }
+
+        if (entries.length < limit) return;
+        offset += entries.length;
+      }
+    };
+
+    await walk(this.workspaceId, '');
+    return results.sort((a, b) => a.localeCompare(b));
+  }
+
+  /**
+   * Permanently deletes all synced data for `this.workspaceId` from Supabase:
+   * `nodus_files`, optional structured tables (`nodus_database_views`,
+   * `nodus_database_rows`, `nodus_databases`, `nodus_notes`), and all objects
+   * under `${workspaceId}/` in the attachments bucket.
+   */
+  async purgeWorkspace(knownAttachmentPaths: readonly string[] = []): Promise<SupabaseWorkspacePurgeResult> {
+    const remoteFiles = await this.listFiles();
+    const deletedFiles = remoteFiles.length;
+
+    await this.requestJson<unknown>(
+      this.restUrl(new URLSearchParams({ workspace_id: `eq.${this.workspaceId}` })),
+      { method: 'DELETE', headers: this.headers() },
+    );
+
+    let structuredTablesCleared = false;
+    const probe = await this.fetchFn(
+      this.tableUrl('nodus_databases', new URLSearchParams({ select: 'id', workspace_id: `eq.${this.workspaceId}`, limit: '1' })),
+      { method: 'GET', headers: this.headers() },
+    ).catch(() => null);
+    if (probe && probe.ok) {
+      for (const table of ['nodus_database_views', 'nodus_database_rows', 'nodus_databases', 'nodus_notes'] as const) {
+        await this.requestJson<unknown>(
+          this.tableUrl(table, new URLSearchParams({ workspace_id: `eq.${this.workspaceId}` })),
+          { method: 'DELETE', headers: this.headers() },
+        );
+      }
+      structuredTablesCleared = true;
+    }
+
+    const listedAttachments = await this.listAttachmentPaths();
+    const attachmentPaths = new Set<string>([...knownAttachmentPaths, ...listedAttachments]);
+    let deletedAttachments = 0;
+    for (const relPath of [...attachmentPaths].sort((a, b) => a.localeCompare(b))) {
+      await this.deleteAttachment(relPath);
+      deletedAttachments += 1;
+    }
+
+    return {
+      workspaceId: this.workspaceId,
+      deletedFiles,
+      deletedAttachments,
+      structuredTablesCleared,
     };
   }
 }

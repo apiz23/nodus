@@ -30,11 +30,14 @@ import {
   compileWeeklyDigestWithVault,
   createBackup,
   deleteByobConfig,
+  deleteByobRemoteItem,
   ensureDailyNote,
   exportVault as exportPortableVault,
   inspectByobLocalChanges,
   inspectByobRemoteDiff,
+  listByobRemoteItems,
   previewRestore,
+  purgeByobRemoteWorkspace,
   readByobConfig,
   readByobSyncState,
   restoreBackup,
@@ -764,6 +767,86 @@ export function createLocalApiMiddleware(
           throw new ApiError(409, 'SYNC_NOT_CONFIGURED', 'Enable Supabase Online mode before checking remote changes.');
         }
         throw new ApiError(502, 'SYNC_CHECK_FAILED', error instanceof Error ? error.message : 'Remote change check failed.');
+      }
+    }
+
+    if (method === 'GET' && path === '/api/sync/byob/remote-items') {
+      const vault = await getVault();
+      try {
+        const inventory = await listByobRemoteItems(vault.root, { fetchImpl: options.byobFetch });
+        return sendJson(res, 200, inventory);
+      } catch (error) {
+        if (isStorageError(error) && error.code === 'INVALID_INPUT') {
+          throw new ApiError(409, 'SYNC_NOT_CONFIGURED', 'Enable Supabase Online mode before browsing remote data.');
+        }
+        throw new ApiError(502, 'SYNC_REMOTE_LIST_FAILED', error instanceof Error ? error.message : 'Could not list remote Supabase data.');
+      }
+    }
+
+    if (method === 'DELETE' && path === '/api/sync/byob/remote-item') {
+      const body = await readJson(req);
+      requireAllowedKeys(body, ['path', 'kind', 'alsoDeleteLocal'], 'request');
+      if (typeof body.path !== 'string' || body.path.trim() === '') {
+        throw new ApiError(400, 'INVALID_INPUT', 'path must be a non-empty string.');
+      }
+      if (body.kind !== 'file' && body.kind !== 'binary') {
+        throw new ApiError(400, 'INVALID_INPUT', 'kind must be "file" or "binary".');
+      }
+      if (body.alsoDeleteLocal !== undefined && typeof body.alsoDeleteLocal !== 'boolean') {
+        throw new ApiError(400, 'INVALID_INPUT', 'alsoDeleteLocal must be a boolean.');
+      }
+      const vault = await getVault();
+      try {
+        const result = await deleteByobRemoteItem(
+          vault.root,
+          { path: body.path, kind: body.kind, alsoDeleteLocal: body.alsoDeleteLocal },
+          { fetchImpl: options.byobFetch },
+        );
+        if (result.deletedLocal) {
+          invalidateVaultCaches(vault);
+        }
+        return sendJson(res, 200, result);
+      } catch (error) {
+        if (isStorageError(error) && error.code === 'INVALID_INPUT') {
+          throw new ApiError(409, 'SYNC_NOT_CONFIGURED', 'Enable Supabase Online mode before deleting remote data.');
+        }
+        if (isStorageError(error) && error.code === 'UNSAFE_PATH') {
+          throw error;
+        }
+        throw new ApiError(502, 'SYNC_REMOTE_DELETE_FAILED', error instanceof Error ? error.message : 'Could not delete remote Supabase item.');
+      }
+    }
+
+    if (method === 'DELETE' && path === '/api/sync/byob/remote-workspace') {
+      const body = await readJson(req);
+      requireAllowedKeys(body, ['confirmWorkspaceId', 'disconnect'], 'request');
+      if (typeof body.confirmWorkspaceId !== 'string' || body.confirmWorkspaceId.trim() === '') {
+        throw new ApiError(400, 'INVALID_INPUT', 'confirmWorkspaceId is required to purge remote Supabase data.');
+      }
+      if (body.disconnect !== undefined && typeof body.disconnect !== 'boolean') {
+        throw new ApiError(400, 'INVALID_INPUT', 'disconnect must be a boolean.');
+      }
+      const vault = await getVault();
+      const config = await readByobConfig(vault.root);
+      if (!config || !config.enabled) {
+        throw new ApiError(409, 'SYNC_NOT_CONFIGURED', 'Enable Supabase Online mode before purging remote data.');
+      }
+      if (body.confirmWorkspaceId.trim() !== config.workspaceId) {
+        throw new ApiError(
+          400,
+          'INVALID_INPUT',
+          `Workspace confirmation did not match "${config.workspaceId}".`,
+        );
+      }
+      try {
+        const result = await purgeByobRemoteWorkspace(
+          vault.root,
+          { disconnect: body.disconnect },
+          { fetchImpl: options.byobFetch },
+        );
+        return sendJson(res, 200, result);
+      } catch (error) {
+        throw new ApiError(502, 'SYNC_REMOTE_PURGE_FAILED', error instanceof Error ? error.message : 'Could not purge remote Supabase workspace.');
       }
     }
 

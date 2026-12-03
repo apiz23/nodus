@@ -584,4 +584,22 @@ export const api = {
   checkByobRemote(): Promise<import('../../src/storage/byob-sync.js').ByobRemoteCheck> {
     return request('/api/sync/byob/check');
   },
+
+  byobRemoteItems(): Promise<import('../../src/storage/byob-sync.js').ByobRemoteInventory> {
+    return request('/api/sync/byob/remote-items');
+  },
+
+  deleteByobRemoteItem(input: import('../../src/storage/byob-sync.js').ByobDeleteRemoteItemInput): Promise<import('../../src/storage/byob-sync.js').ByobDeleteRemoteItemResult> {
+    return request('/api/sync/byob/remote-item', {
+      method: 'DELETE',
+      body: jsonBody(input),
+    });
+  },
+
+  purgeByobRemoteWorkspace(input: { confirmWorkspaceId: string; disconnect?: boolean }): Promise<import('../../src/storage/byob-sync.js').ByobPurgeWorkspaceResult> {
+    return request('/api/sync/byob/remote-workspace', {
+      method: 'DELETE',
+      body: jsonBody(input),
+    });
+  },
 };
