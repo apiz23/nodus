@@ -15,25 +15,33 @@ import {
   CheckCircle2,
   CloudOff,
   Columns3,
+  Copy,
   CornerDownLeft,
   Database,
+  Download,
+  FileCode2,
   FileJson,
   FileText,
+  FileType2,
   FolderOpen,
   HardDrive,
+  Laptop,
   Link2,
   ListChecks,
   LockKeyhole,
   Menu,
+  Monitor,
   Moon,
   MousePointer2,
   Network,
   Search,
   ShieldCheck,
   Sun,
+  Terminal,
   WifiOff,
   type LucideIcon,
 } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -49,12 +57,14 @@ import { readWorkspaceTheme, saveGlobalTheme, type WorkspaceTheme } from './work
 import './landing.css';
 
 const GITHUB_URL = 'https://github.com/apiz23/nodus';
+const RELEASES_URL = 'https://github.com/apiz23/nodus/releases';
 const WORKSPACE_PATH = '/app';
 
 const navLinks = [
   { href: '#features', label: 'Features' },
   { href: '#databases', label: 'Databases' },
   { href: '#philosophy', label: 'Your files' },
+  { href: '#download', label: 'Download' },
 ];
 
 function GithubMark(props: SVGProps<SVGSVGElement>) {
@@ -452,13 +462,19 @@ function Hero({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> }) {
             </a>
           </Button>
           <Button asChild variant="outline" className="nl-cta nl-cta--outline h-12">
+            <a href="#download">
+              <Download data-icon="inline-start" aria-hidden="true" />
+              Download desktop app
+            </a>
+          </Button>
+          <Button asChild variant="outline" className="nl-cta nl-cta--outline h-12">
             <a href="#features">
               See how it works
               <ArrowRight data-icon="inline-end" aria-hidden="true" />
             </a>
           </Button>
         </div>
-        <p className="nl-hero-meta">Plain Markdown · Sheet / Dialog / Full-screen DBs · Optional BYO-Supabase sync</p>
+        <p className="nl-hero-meta">Desktop app (macOS) · Plain Markdown · Sheet / Dialog / Full-screen DBs · Optional BYO-Supabase sync</p>
         <div className="nl-mobile-preview">
           <EditorFigure compact />
           <figcaption>An example local workspace. Every row still opens a Markdown note.</figcaption>
@@ -495,7 +511,7 @@ function Capabilities() {
             </div>
             <h3 className="nl-cap-title">Write in Markdown. Keep the links.</h3>
             <p className="nl-cap-copy">
-              Live Markdown with Notion-style interactive tables, split view, PDF/Word previews, YAML
+              Live Markdown with Notion-style interactive tables, split view, HTML/PDF/Word previews, YAML
               frontmatter, backlinks, search, and a local graph.
             </p>
             <div className="nl-cap-visual">
@@ -733,7 +749,7 @@ const railCards: RailCard[] = [
   {
     number: '01',
     title: 'Notes that stay readable.',
-    copy: 'Live Markdown bodies, interactive tables, split full-width mode, PDF/DOCX previews, tags, and stable IDs.',
+    copy: 'Live Markdown bodies, interactive tables, split full-width mode, HTML/PDF/DOCX previews, tags, and stable IDs.',
     icon: FileText,
     tone: 'paper',
     visual: 'note',
@@ -996,6 +1012,187 @@ function FilesSection() {
 }
 
 /* -------------------------------------------------------------------------
+   Download / Desktop & CLI
+   ------------------------------------------------------------------------- */
+
+const CLI_COMMAND = 'npx nodus ./my-vault --create';
+
+function DownloadSection() {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopyCli = async () => {
+    try {
+      await navigator.clipboard.writeText(CLI_COMMAND);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <section id="download" className="nl-get scroll-mt-20" aria-labelledby="download-title">
+      <div className="nl-shell">
+        <div className="nl-section-head" data-reveal>
+          <div>
+            <p className="nl-index">05 — Get Nodus</p>
+            <h2 id="download-title" className="nl-h2">Run it on your desktop or from any folder.</h2>
+          </div>
+          <p className="nl-copy">
+            Install the native macOS app, or open any folder of Markdown notes with the CLI.
+            Same local-first vault everywhere — no account, no conversion, no lock-in.
+          </p>
+        </div>
+
+        <div className="nl-get-grid">
+          <article className="nl-get-card nl-get-card--ink" data-reveal>
+            <div className="nl-get-top">
+              <span className="nl-get-icon"><Laptop className="size-4" aria-hidden="true" /></span>
+              <Badge variant="outline" className="nl-get-tag">macOS · v0.1.0</Badge>
+            </div>
+            <h3 className="nl-get-title">Desktop app</h3>
+            <p className="nl-get-copy">
+              A native shell over the same local vault: SQLite FTS5 search, the OS folder picker,
+              and in-place previews for HTML, PDF, and Word documents.
+            </p>
+            <ul className="nl-get-list">
+              <li><Check className="size-3" aria-hidden="true" />Local SQLite FTS5 search</li>
+              <li><Check className="size-3" aria-hidden="true" />Open any folder, no import step</li>
+              <li><Check className="size-3" aria-hidden="true" />Optional starter demo data</li>
+              <li><Check className="size-3" aria-hidden="true" />Works fully offline — no account</li>
+            </ul>
+            <div className="nl-get-foot">
+              <Button asChild className="nl-get-button">
+                <a href={RELEASES_URL} target="_blank" rel="noreferrer">
+                  <Download data-icon="inline-start" aria-hidden="true" />
+                  Download for macOS (.dmg)
+                  <ArrowUpRight data-icon="inline-end" aria-hidden="true" />
+                </a>
+              </Button>
+              <p className="nl-get-note">macOS preview build · Your vault stays where you put it.</p>
+            </div>
+          </article>
+
+          <article className="nl-get-card" data-reveal>
+            <div className="nl-get-top">
+              <span className="nl-get-icon"><Terminal className="size-4" aria-hidden="true" /></span>
+              <Badge variant="outline" className="nl-get-tag">Any OS</Badge>
+            </div>
+            <h3 className="nl-get-title">Run it via CLI</h3>
+            <p className="nl-get-copy">
+              Point Nodus at an existing Markdown folder with Node 24+. No installer, no copy of your
+              files — just the workspace in your browser.
+            </p>
+            <ul className="nl-get-list">
+              <li><Check className="size-3" aria-hidden="true" />No install — runs via npx</li>
+              <li><Check className="size-3" aria-hidden="true" />Reads the folder you already have</li>
+              <li><Check className="size-3" aria-hidden="true" />Opens in your default browser</li>
+            </ul>
+            <div className="nl-get-terminal">
+              <code>{CLI_COMMAND}</code>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                aria-label={copied ? 'Copied CLI command' : 'Copy CLI command'}
+                onClick={() => void handleCopyCli()}
+              >
+                {copied ? <Check className="size-3.5 text-success" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+              </Button>
+            </div>
+            <div className="nl-get-foot">
+              <p className="nl-get-note">macOS · Windows · Linux · Requires Node.js 24+</p>
+            </div>
+          </article>
+
+          <article className="nl-get-card" data-reveal>
+            <div className="nl-get-top">
+              <span className="nl-get-icon"><Monitor className="size-4" aria-hidden="true" /></span>
+              <Badge variant="outline" className="nl-get-tag">Coming next</Badge>
+            </div>
+            <h3 className="nl-get-title">Windows &amp; Linux app</h3>
+            <p className="nl-get-copy">
+              Dedicated desktop builds are next on the roadmap. They read the exact same portable
+              Markdown, JSON, and attachments — nothing to migrate.
+            </p>
+            <ul className="nl-get-list">
+              <li><Check className="size-3" aria-hidden="true" />Same vault format, zero migration</li>
+              <li><Check className="size-3" aria-hidden="true" />Native builds in progress</li>
+              <li><Check className="size-3" aria-hidden="true" />The CLI already works today</li>
+            </ul>
+            <div className="nl-get-foot">
+              <Button asChild variant="outline" className="nl-get-button nl-get-button--ghost">
+                <a href={RELEASES_URL} target="_blank" rel="noreferrer">
+                  Follow releases
+                  <ArrowUpRight data-icon="inline-end" aria-hidden="true" />
+                </a>
+              </Button>
+              <p className="nl-get-note">We&rsquo;ll publish the first Windows and Linux builds on GitHub.</p>
+            </div>
+          </article>
+        </div>
+
+        <div className="nl-preview-band" data-reveal>
+          <div className="nl-preview-copy">
+            <p className="nl-index">Snapshot previews</p>
+            <h3 className="nl-h3">Open what you already have.</h3>
+            <p className="nl-copy">
+              HTML pages, PDFs, and Word documents render beside your notes. Sandboxed HTML,
+              a real PDF viewer, and extracted DOCX text — without uploading anything.
+            </p>
+            <p className="nl-preview-note">
+              <ShieldCheck className="size-3.5" aria-hidden="true" />
+              Local previews · No conversion · No cloud round-trip
+            </p>
+          </div>
+          <div className="nl-preview-stage" aria-hidden="true">
+            <div className="nl-preview-card">
+              <div className="nl-preview-bar">
+                <span className="nl-preview-dots"><i /><i /><i /></span>
+                <span>HTML</span>
+              </div>
+              <div className="nl-preview-body">
+                <span className="nl-preview-url"><FileCode2 className="size-2.5" />review.html</span>
+                <span className="nl-preview-line nl-preview-line--title" />
+                <span className="nl-preview-line" />
+                <span className="nl-preview-line nl-preview-line--short" />
+                <span className="nl-preview-quote" />
+              </div>
+            </div>
+            <div className="nl-preview-card nl-preview-card--pdf">
+              <div className="nl-preview-bar">
+                <span className="nl-preview-dots"><i /><i /><i /></span>
+                <span>PDF</span>
+              </div>
+              <div className="nl-preview-body nl-preview-body--page">
+                <span className="nl-preview-page-title" />
+                <span className="nl-preview-line" />
+                <span className="nl-preview-line" />
+                <span className="nl-preview-line nl-preview-line--short" />
+                <span className="nl-preview-page-num">1 / 4</span>
+              </div>
+            </div>
+            <div className="nl-preview-card">
+              <div className="nl-preview-bar">
+                <span className="nl-preview-dots"><i /><i /><i /></span>
+                <span>DOCX</span>
+              </div>
+              <div className="nl-preview-body nl-preview-body--page">
+                <span className="nl-preview-doc-title"><FileType2 className="size-3" />brief.docx</span>
+                <span className="nl-preview-line nl-preview-line--title" />
+                <span className="nl-preview-line" />
+                <span className="nl-preview-line nl-preview-line--short" />
+                <span className="nl-preview-line nl-preview-line--short" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/* -------------------------------------------------------------------------
    Footer / closing
    ------------------------------------------------------------------------- */
 
@@ -1052,6 +1249,13 @@ function LandingFooter() {
                 </a>
               </Button>
               <Button asChild variant="outline" className="nl-footer-ghost h-12 focus-visible:ring-background focus-visible:ring-offset-2 focus-visible:ring-offset-[#000000]">
+                <a href={RELEASES_URL} target="_blank" rel="noreferrer">
+                  <Download data-icon="inline-start" aria-hidden="true" />
+                  Download for macOS
+                  <ArrowUpRight data-icon="inline-end" aria-hidden="true" />
+                </a>
+              </Button>
+              <Button asChild variant="outline" className="nl-footer-ghost h-12 focus-visible:ring-background focus-visible:ring-offset-2 focus-visible:ring-offset-[#000000]">
                 <a href={GITHUB_URL} target="_blank" rel="noreferrer">
                   <GithubMark data-icon="inline-start" />
                   Explore the repository
@@ -1067,6 +1271,7 @@ function LandingFooter() {
               <a href="#features">Connected notes</a>
               <a href="#databases">Flexible databases</a>
               <a href="#philosophy">Your local files</a>
+              <a href="#download">Download</a>
               <a href={WORKSPACE_PATH}>Workspace</a>
             </div>
             <div>
@@ -1134,6 +1339,7 @@ export default function LandingPage() {
         <ModuleRail />
         <ValueMarquee />
         <FilesSection />
+        <DownloadSection />
       </main>
       <LandingFooter />
     </div>
