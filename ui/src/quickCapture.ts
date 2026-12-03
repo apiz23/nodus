@@ -10,6 +10,30 @@ export function findTasksDatabase(databases: readonly UiDatabase[]): UiDatabase 
   ) ?? null;
 }
 
+/**
+ * Resolves the primary actionable database for Today Focus, Project Hubs, and
+ * Quick Capture without requiring a hardcoded "Tasks & Bugs" template.
+ * Prefers `Tasks & Bugs`, then any database with a `Status` select property
+ * (prioritizing tracker/bug/task/checklist names and ones with a Project field).
+ */
+export function findWorkspaceWorkDatabase(databases: readonly UiDatabase[]): UiDatabase | null {
+  const canonical = findTasksDatabase(databases);
+  if (canonical !== null) return canonical;
+  const hasStatus = (db: UiDatabase) =>
+    db.properties.some((prop) => prop.type === 'select' && prop.name.trim().toLowerCase() === 'status');
+  const hasProject = (db: UiDatabase) =>
+    db.properties.some((prop) => {
+      const name = prop.name.trim().toLowerCase();
+      return name === 'project' || name === 'project tag';
+    });
+  const candidates = databases.filter(hasStatus);
+  if (candidates.length === 0) return databases[0] ?? null;
+  const namedWork = candidates.find((db) => /\b(tasks?|bugs?|issues?|tracker|checklist|sprint|work|todo)\b/i.test(db.name));
+  if (namedWork !== undefined) return namedWork;
+  const withProject = candidates.find(hasProject);
+  return withProject ?? candidates[0] ?? null;
+}
+
 export interface QuickTaskInput {
   title: string;
   projectName?: string | null;
@@ -32,23 +56,28 @@ export async function createQuickTask(
 
   const { note } = await api.createNote({ title });
   let currentHash = note.contentHash;
-  const tasksDb = findTasksDatabase(databases);
+  const tasksDb = findWorkspaceWorkDatabase(databases);
 
   if (tasksDb !== null && typeof api.setNoteProperty === 'function') {
     const statusProp = tasksDb.properties.find(
       (prop) => prop.type === 'select' && prop.name.trim().toLowerCase() === 'status',
     );
     const desiredStatus = (input.statusName ?? 'doing').trim().toLowerCase();
+    const statusCandidates = desiredStatus === 'doing'
+      ? ['doing', 'in progress']
+      : desiredStatus === 'to do' || desiredStatus === 'todo'
+        ? ['to do', 'todo', 'not started']
+        : [desiredStatus];
     const statusOption = statusProp?.options?.find(
-      (option) => option.name.trim().toLowerCase() === desiredStatus,
+      (option) => statusCandidates.includes(option.name.trim().toLowerCase()),
     );
     const dueProp = tasksDb.properties.find(
       (prop) => prop.type === 'date' && prop.name.trim().toLowerCase() === 'due date',
     ) ?? tasksDb.properties.find(
-      (prop) => prop.type === 'date' && prop.name.trim().toLowerCase() === 'date',
+      (prop) => prop.type === 'date' && ['date', 'reported date', 'run date', 'date tested'].includes(prop.name.trim().toLowerCase()),
     );
     const projectProp = tasksDb.properties.find(
-      (prop) => prop.name.trim().toLowerCase() === 'project',
+      (prop) => ['project', 'project tag'].includes(prop.name.trim().toLowerCase()),
     );
 
     let attached = false;

@@ -17,6 +17,8 @@ export interface SnapshotReconcilerOptions {
   timers?: SnapshotTimers;
   watch?: SnapshotWatchFactory;
   onInvalidate?: () => void;
+  /** Called for any non-hidden filesystem event inside the watched vault root. */
+  onFileChange?: (filename: string | null, event: string) => void;
 }
 const timers: SnapshotTimers = globalThis;
 
@@ -132,10 +134,12 @@ export class SnapshotReconciler<T> {
       const create = this.options.watch ?? ((root, listener) => watchFileSystem(root, { recursive: true }, listener));
       watcher = create(this.root, (event, filename) => {
         this.watcherFailures = 0;
+        if (filename !== null && isHiddenOrInternalPath(filename)) return;
+        try { this.options.onFileChange?.(filename, event); } catch { /* event listeners cannot break watcher delivery */ }
         // Rename events include file replacement and directory changes, including
         // extensionless folders that may contain Markdown files. Treat them as
         // relevant unless the path is explicitly hidden/internal.
-        if (filename === null || (!isHiddenOrInternalPath(filename) && (event === 'rename' || isRelevantPath(filename)))) this.invalidate();
+        if (filename === null || event === 'rename' || isRelevantPath(filename)) this.invalidate();
       });
       this.watcher = watcher;
       watcher.on('error', () => this.watcherFailed(watcher));

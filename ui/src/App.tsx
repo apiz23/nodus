@@ -10,6 +10,7 @@ import type {
   UiHtmlDocument,
   UiNote,
   UiNoteSummary,
+  UiVaultChangeEvent,
   UiVaultStatus,
   UiVaultSetupState,
 } from '../../src/ui-server/dto';
@@ -112,6 +113,7 @@ function messageOf(error: unknown): string {
 
 export default function App() {
   const [workspaceDocument, setWorkspaceDocument] = useState<WorkspaceDocument | null>(null);
+  const [documentRevision, setDocumentRevision] = useState(0);
   const [htmlDocuments, setHtmlDocuments] = useState<UiHtmlDocument[]>([]);
   const [view, setView] = useState<View>('today');
   const [taskNavigation, setTaskNavigation] = useState<{ noteId: string; line: number; sequence: number } | null>(null);
@@ -250,6 +252,7 @@ export default function App() {
   const noteConflictRef = useRef(noteConflict);
   const externalChangeRef = useRef(externalChange);
   const externalCheckActionRef = useRef<() => void>(() => {});
+  const vaultChangeActionRef = useRef<(event: UiVaultChangeEvent) => void>(() => {});
   const externalCheckInFlightRef = useRef(false);
   const lastExternalCheckRef = useRef({ noteId: '', timestamp: 0 });
   const draftValuesRef = useRef({ title: draftTitle, body: draftBody, icon: draftIcon, revision: draftRevisionRef.current });
@@ -418,9 +421,27 @@ export default function App() {
     };
   }, []);
 
-  async function refreshStatus(): Promise<void> {
+  useEffect(() => {
+    if (typeof EventSource !== 'function') return undefined;
+    const source = new EventSource('/api/events');
+    const onVaultChanged = (event: MessageEvent<string>) => {
+      try {
+        const parsed = JSON.parse(event.data) as UiVaultChangeEvent;
+        vaultChangeActionRef.current(parsed);
+      } catch {
+        // Ignore malformed SSE payloads.
+      }
+    };
+    source.addEventListener('vault-changed', onVaultChanged as EventListener);
+    return () => {
+      source.removeEventListener('vault-changed', onVaultChanged as EventListener);
+      source.close();
+    };
+  }, []);
+
+  async function refreshStatus(quiet = false): Promise<void> {
     const request = vaultRequestRef.current;
-    setStatusLoading(true);
+    if (!quiet) setStatusLoading(true);
     setStatusError(null);
     try {
       const next = await api.status();
@@ -438,7 +459,7 @@ export default function App() {
     } catch (error) {
       if (request === vaultRequestRef.current) setStatusError(messageOf(error));
     } finally {
-      if (request === vaultRequestRef.current) setStatusLoading(false);
+      if (!quiet && request === vaultRequestRef.current) setStatusLoading(false);
     }
   }
 
@@ -728,9 +749,9 @@ export default function App() {
     void finishFirstRun(() => api.openVault({ path }));
   }
 
-  async function refreshDatabases(): Promise<void> {
+  async function refreshDatabases(quiet = false): Promise<void> {
     const request = vaultRequestRef.current;
-    setDatabasesLoading(true);
+    if (!quiet) setDatabasesLoading(true);
     setDatabasesError(null);
     try {
       const result = await api.databases();
@@ -738,7 +759,18 @@ export default function App() {
     } catch (error) {
       if (request === vaultRequestRef.current) setDatabasesError(messageOf(error));
     } finally {
-      if (request === vaultRequestRef.current) setDatabasesLoading(false);
+      if (!quiet && request === vaultRequestRef.current) setDatabasesLoading(false);
+    }
+  }
+
+  async function refreshHtmlDocuments(): Promise<void> {
+    if (typeof api.htmlDocuments !== 'function') return;
+    const request = vaultRequestRef.current;
+    try {
+      const result = await api.htmlDocuments();
+      if (request === vaultRequestRef.current) setHtmlDocuments(result.documents);
+    } catch {
+      // Keep the current list if a background HTML document scan fails.
     }
   }
 
@@ -1249,6 +1281,36 @@ export default function App() {
     }
   }
   externalCheckActionRef.current = () => { void checkActiveNoteForExternalChange(); };
+  vaultChangeActionRef.current = (event) => {
+    if (vaultSwitching || vaultWorkInFlight) return;
+    if (event.vaultPath !== null && status?.vault.path && event.vaultPath !== status.vault.path) return;
+    const scopes = new Set(event.scopes);
+    const all = scopes.has('all');
+    const needsNotes = all || scopes.has('notes');
+    const needsDatabases = all || scopes.has('databases');
+    const needsHtml = all || scopes.has('htmlDocuments');
+    if (needsNotes) {
+      void refreshNotes(true);
+      void checkActiveNoteForExternalChange(true);
+      setBacklinksRevision((value) => value + 1);
+      setSearchRevision((value) => value + 1);
+      window.dispatchEvent(new Event('nodus:quick-capture'));
+    }
+    if (needsDatabases) {
+      void refreshDatabases(true);
+    }
+    if (needsNotes || needsDatabases) {
+      void refreshStatus(true);
+      window.dispatchEvent(new CustomEvent('nodus:data-changed', {
+        detail: { kind: all || needsDatabases ? 'all' : 'rows' },
+      }));
+      window.dispatchEvent(new CustomEvent('nodus:vault-changed', { detail: event }));
+    }
+    if (needsHtml) {
+      void refreshHtmlDocuments();
+      setDocumentRevision((value) => value + 1);
+    }
+  };
 
   async function reloadExternalChange(): Promise<void> {
     const notice = externalChangeRef.current;
@@ -2157,7 +2219,7 @@ export default function App() {
             </div>
             <ErrorBoundary variant="panel" resetKey={workspaceDocument.path}>
               <Suspense fallback={<div className="p-4 text-sm text-muted-foreground" role="status">Loading document preview…</div>}>
-                <DocumentPreview key={workspaceDocument.path} {...workspaceDocument} />
+                <DocumentPreview key={`${workspaceDocument.path}:${documentRevision}`} {...workspaceDocument} />
               </Suspense>
             </ErrorBoundary>
           </section>

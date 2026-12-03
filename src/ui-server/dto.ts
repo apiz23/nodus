@@ -531,3 +531,11 @@ export interface UiRelatedNotesResponse {
 
 export type UiOrganizationAnalysis = OrganizationAnalysis;
 export type UiOrganizationMovePreview = OrganizationMovePreview;
+
+export type UiVaultChangeScope = 'notes' | 'databases' | 'htmlDocuments' | 'all';
+
+export interface UiVaultChangeEvent {
+  vaultPath: string | null;
+  scopes: UiVaultChangeScope[];
+  timestamp: string;
+}

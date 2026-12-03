@@ -28,9 +28,9 @@ import {
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 import { api, ApiError } from './api';
+import { NotionTableView } from './database/NotionTableView';
 import { CalendarView, KanbanView } from './DatabaseLayouts';
 import { DatabaseOpenModeControl } from './DatabaseOpenModeControl';
 import {
@@ -43,7 +43,7 @@ import { ErrorBoundary } from './ErrorBoundary';
 import { formatDateTime } from './format';
 import { formatPropertyValue } from './property-value-format';
 import { SidebarToggle } from './SidebarToggle';
-import { findTasksDatabase } from './TodayView';
+import { findWorkspaceWorkDatabase } from './TodayView';
 
 const MarkdownPreview = lazy(() =>
   import('./editor/MarkdownPreview').then((module) => ({ default: module.MarkdownPreview })),
@@ -128,7 +128,7 @@ export function filterProjectTaskRows(
 ): UiDatabaseRow[] {
   const normalizedProject = projectName.trim().toLowerCase();
   const folderPrefix = `notes/Projects/${projectName}/`;
-  const projectProp = findPropertyByNames(database.properties, ['project']);
+  const projectProp = findPropertyByNames(database.properties, ['project', 'project tag']);
 
   return rows.filter((row) => {
     if (row.path.startsWith(folderPrefix)) return true;
@@ -152,8 +152,8 @@ export function computeProjectTaskStats(
     const status = resolvePropertyLabel(statusProp, statusProp ? row.values[statusProp.id] : undefined)
       ?.trim()
       .toLowerCase();
-    if (status === 'to do' || status === 'todo') todoCount += 1;
-    else if (status === 'doing' || status === 'in progress') doingCount += 1;
+    if (status === 'to do' || status === 'todo' || status === 'not started') todoCount += 1;
+    else if (status === 'doing' || status === 'in progress' || status === 'to verify/test') doingCount += 1;
     else if (status === 'done') doneCount += 1;
   }
 
@@ -228,12 +228,23 @@ export function ProjectHubView({
     };
   }, [briefSummary?.id, briefSummary?.updatedAt]);
 
-  const tasksDb = useMemo(() => findTasksDatabase(databases), [databases]);
+  const defaultDb = useMemo(() => findWorkspaceWorkDatabase(databases), [databases]);
+  const [selectedDbId, setSelectedDbId] = useState<string | null>(null);
+  const tasksDb = useMemo(
+    () => (selectedDbId ? databases.find((db) => db.id === selectedDbId) ?? defaultDb : defaultDb),
+    [databases, selectedDbId, defaultDb],
+  );
   const [allRows, setAllRows] = useState<UiDatabaseRow[]>([]);
   const [rowsLoading, setRowsLoading] = useState(false);
   const [rowsError, setRowsError] = useState<string | null>(null);
   const [rowsRevision, setRowsRevision] = useState(0);
   const rowsRequestRef = useRef(0);
+
+  useEffect(() => {
+    const onVaultChanged = () => setRowsRevision((value) => value + 1);
+    window.addEventListener('nodus:vault-changed', onVaultChanged);
+    return () => window.removeEventListener('nodus:vault-changed', onVaultChanged);
+  }, []);
 
   useEffect(() => {
     if (tasksDb === null || typeof api.databaseRows !== 'function') {
@@ -313,10 +324,10 @@ export function ProjectHubView({
   }
 
   const statusProp = tasksDb ? findPropertyByNames(tasksDb.properties, ['status']) ?? tasksDb.properties.find((p) => p.type === 'select') : undefined;
-  const dueProp = tasksDb ? findPropertyByNames(tasksDb.properties, ['due date', 'date']) ?? tasksDb.properties.find((p) => p.type === 'date') : undefined;
-  const priorityProp = tasksDb ? findPropertyByNames(tasksDb.properties, ['priority']) : undefined;
-  const typeProp = tasksDb ? findPropertyByNames(tasksDb.properties, ['type']) : undefined;
-  const ticketProp = tasksDb ? findPropertyByNames(tasksDb.properties, ['ticket id', 'ticket', 'id']) : undefined;
+  const dueProp = tasksDb ? findPropertyByNames(tasksDb.properties, ['due date', 'date', 'reported date', 'run date', 'date tested']) ?? tasksDb.properties.find((p) => p.type === 'date') : undefined;
+  const priorityProp = tasksDb ? findPropertyByNames(tasksDb.properties, ['priority', 'severity']) : undefined;
+  const typeProp = tasksDb ? findPropertyByNames(tasksDb.properties, ['type', 'module', 'test level']) : undefined;
+  const ticketProp = tasksDb ? findPropertyByNames(tasksDb.properties, ['ticket id', 'bug id', 'test id', 'run id', 'ticket', 'id']) : undefined;
 
   const visibleTaskProps = useMemo(() => {
     if (tasksDb === null) return [];
@@ -515,6 +526,24 @@ export function ProjectHubView({
                 </div>
               ) : (
                 <>
+                  {databases.length > 1 ? (
+                    <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Project database">
+                      {databases.map((db) => (
+                        <Button
+                          key={db.id}
+                          type="button"
+                          size="xs"
+                          variant={tasksDb.id === db.id ? 'secondary' : 'outline'}
+                          aria-pressed={tasksDb.id === db.id}
+                          onClick={() => setSelectedDbId(db.id)}
+                        >
+                          <Database data-icon="inline-start" />
+                          {db.name}
+                        </Button>
+                      ))}
+                    </div>
+                  ) : null}
+
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-1" role="group" aria-label="Task layout">
                       <Button
@@ -619,51 +648,19 @@ export function ProjectHubView({
                       </p>
                     )
                   ) : (
-                    <div className="overflow-x-auto rounded-md border bg-card">
-                      <Table aria-label={`${projectName} tasks`}>
-                        <TableHeader>
-                          <TableRow>
-                            <TableHead>Title</TableHead>
-                            <TableHead>Status</TableHead>
-                            <TableHead>Priority</TableHead>
-                            <TableHead>Type</TableHead>
-                            <TableHead>Due Date</TableHead>
-                            <TableHead>Ticket ID</TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                          {projectRows.length === 0 ? (
-                            <TableRow>
-                              <TableCell colSpan={6} className="py-6 text-center text-sm text-muted-foreground">
-                                No tasks linked to {projectName} yet.
-                              </TableCell>
-                            </TableRow>
-                          ) : (
-                            projectRows.map((row) => (
-                              <TableRow key={row.noteId}>
-                                <TableCell className="font-medium">
-                                  <Button
-                                    type="button"
-                                    variant="link"
-                                    size="sm"
-                                    className="h-auto whitespace-normal p-0 text-left font-medium"
-                                    onClick={() => openTaskRow(row.noteId)}
-                                  >
-                                    {row.title || 'Untitled'}
-                                  </Button>
-                                </TableCell>
-                                <TableCell>{statusProp ? formatPropertyValue(statusProp, row.values[statusProp.id]) : '—'}</TableCell>
-                                <TableCell>{priorityProp ? formatPropertyValue(priorityProp, row.values[priorityProp.id]) : '—'}</TableCell>
-                                <TableCell>{typeProp ? formatPropertyValue(typeProp, row.values[typeProp.id]) : '—'}</TableCell>
-                                <TableCell>{dueProp ? formatPropertyValue(dueProp, row.values[dueProp.id]) : '—'}</TableCell>
-                                <TableCell className="font-mono text-xs">
-                                  {ticketProp ? formatPropertyValue(ticketProp, row.values[ticketProp.id]) : '—'}
-                                </TableCell>
-                              </TableRow>
-                            ))
-                          )}
-                        </TableBody>
-                      </Table>
+                    <div className="overflow-hidden rounded-md border bg-card">
+                      <NotionTableView
+                        key={`${tasksDb.id}:${projectName}`}
+                        allProperties={tasksDb.properties}
+                        defaultVisiblePropertyIds={tasksDb.properties.slice(0, 7).map((prop) => prop.id)}
+                        rows={projectRows}
+                        height={520}
+                        ariaLabel={`${projectName} ${tasksDb.name}`}
+                        storageKey={`nodus-project-table-cols:${tasksDb.id}`}
+                        emptyMessage={`No ${tasksDb.name.toLowerCase()} items linked to ${projectName} yet.`}
+                        onOpenNote={openTaskRow}
+                        onEditCell={openInlineEdit}
+                      />
                     </div>
                   )}
                 </>

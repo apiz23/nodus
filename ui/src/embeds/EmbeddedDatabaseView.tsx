@@ -1,6 +1,5 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
-import { useVirtualizer } from '@tanstack/react-virtual';
-import { Database, RefreshCw, TriangleAlert } from 'lucide-react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { Database, Plus, RefreshCw, TriangleAlert } from 'lucide-react';
 import type { DatabaseView } from '../../../src/database/database-view';
 import type { Property } from '../../../src/database/schema';
 import type { LinkableNote } from '../../../src/links/wikilink';
@@ -19,7 +18,7 @@ import { CalendarView, GalleryView, KanbanView, ListView } from '@/DatabaseLayou
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { api } from '../api';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { NotionTableView, formatNotionCell } from '@/database/NotionTableView';
 import { findEmbeddedView, resolveInlineEmbedFilters, type NodusViewSpec } from './nodusView';
 import { resolveEmbedLayout, type EmbedLayout } from './embedLayout';
 import { EMBED_BOARD_CARD_LIMIT, EMBED_BOARD_COLUMN_LIMIT, EMBED_GALLERY_CARD_LIMIT, EMBED_UNDATED_LIMIT } from './embedLimits';
@@ -28,9 +27,6 @@ import { viewDataService } from './viewDataService';
 const NotePeekSheet = lazy(() =>
   import('../NotePeekSheet').then((module) => ({ default: module.NotePeekSheet })),
 );
-
-const VIRTUALIZE_AFTER = 50;
-const ROW_HEIGHT = 38;
 
 type LoadState =
   | { status: 'loading' }
@@ -58,74 +54,49 @@ function messageOf(reason: unknown): string {
 }
 
 function formatCell(row: UiDatabaseRow, property: Property): string {
-  if (property.type === 'relation') {
-    const references = row.relations?.[property.id];
-    if (references === undefined || references.length === 0) return '—';
-    return references.map((reference) => reference.title ?? reference.id).join(', ');
-  }
-  if (property.type === 'formula' && row.issues.some((issue) => issue.propertyId === property.id && issue.code === 'FORMULA_ERROR')) return 'Formula error';
-  return formatPropertyValue(property, row.values[property.id]);
+  return formatNotionCell(row, property);
 }
 
-/** Read-only table. Small results render whole; large results are virtualised. */
-export function EmbeddedViewTable({ properties, rows, height, onOpenNote }: {
+/** Notion-style virtualised table with search, filters, sorting, and column visibility. */
+export function EmbeddedViewTable({
+  properties,
+  allProperties,
+  rows,
+  height,
+  storageKey,
+  onOpenNote,
+}: {
   properties: readonly Property[];
+  allProperties?: readonly Property[];
   rows: readonly UiDatabaseRow[];
   height: number;
+  storageKey?: string;
   onOpenNote: (id: string) => void;
 }) {
-  const viewportRef = useRef<HTMLDivElement>(null);
-  const virtualize = rows.length > VIRTUALIZE_AFTER;
-  const virtualizer = useVirtualizer<HTMLDivElement, HTMLTableRowElement>({
-    count: rows.length,
-    enabled: virtualize,
-    getScrollElement: () => viewportRef.current,
-    estimateSize: () => ROW_HEIGHT,
-    overscan: 8,
-    initialRect: { width: 1024, height: 320 },
-  });
-  const virtualItems = virtualize ? virtualizer.getVirtualItems() : [];
-  const topPadding = virtualItems[0]?.start ?? 0;
-  const bottomPadding = virtualize ? Math.max(0, virtualizer.getTotalSize() - (virtualItems.at(-1)?.end ?? 0)) : 0;
-  const visibleRows = virtualize
-    ? virtualItems.map((item) => rows[item.index]).filter((row): row is UiDatabaseRow => row !== undefined)
-    : rows;
-  const columnCount = properties.length + 1;
-
+  const effectiveAll = allProperties && allProperties.length > 0 ? allProperties : properties;
+  const defaultVisibleIds = properties.map((property) => property.id);
   return (
-    <div ref={viewportRef} className="overflow-auto" style={{ maxHeight: height }} role="region" aria-label="Embedded database rows" tabIndex={0}>
-      <Table>
-        <TableHeader className="sticky top-0 z-10 bg-card">
-          <TableRow>
-            <TableHead className="min-w-56">Title</TableHead>
-            {properties.map((property) => <TableHead key={property.id} className="min-w-28 whitespace-nowrap">{property.name}</TableHead>)}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {topPadding > 0 ? <TableRow aria-hidden="true" className="border-0 hover:bg-transparent"><TableCell colSpan={columnCount} className="h-0 border-0 p-0" style={{ height: topPadding }} /></TableRow> : null}
-          {visibleRows.map((row) => (
-            <TableRow key={row.noteId} className="h-[38px]">
-              <TableCell className="max-w-80">
-                <Button variant="link" size="xs" className="h-auto max-w-full justify-start p-0 text-left" onClick={() => onOpenNote(row.noteId)}>
-                  <span className="truncate">{row.title}</span>
-                </Button>
-              </TableCell>
-              {properties.map((property) => <TableCell key={property.id} className="max-w-56 truncate text-xs">{formatCell(row, property)}</TableCell>)}
-            </TableRow>
-          ))}
-          {bottomPadding > 0 ? <TableRow aria-hidden="true" className="border-0 hover:bg-transparent"><TableCell colSpan={columnCount} className="h-0 border-0 p-0" style={{ height: bottomPadding }} /></TableRow> : null}
-        </TableBody>
-      </Table>
-    </div>
+    <NotionTableView
+      allProperties={effectiveAll}
+      defaultVisiblePropertyIds={defaultVisibleIds}
+      rows={rows}
+      height={height}
+      ariaLabel="Embedded database rows"
+      storageKey={storageKey}
+      emptyMessage="No rows match this view."
+      onOpenNote={onOpenNote}
+    />
   );
 }
 
-export function EmbeddedBody({ layout, rows, properties, height, databaseId, onOpenNote }: {
+export function EmbeddedBody({ layout, rows, properties, allProperties, height, databaseId, viewId, onOpenNote }: {
   layout: EmbedLayout;
   rows: UiDatabaseRow[];
   properties: Property[];
+  allProperties?: Property[];
   height: number;
   databaseId: string;
+  viewId?: string;
   onOpenNote: (id: string) => void;
 }) {
   const common = {
@@ -142,7 +113,16 @@ export function EmbeddedBody({ layout, rows, properties, height, databaseId, onO
     case 'table':
       return rows.length === 0
         ? <p className="px-3 py-6 text-sm text-muted-foreground">No rows match this view.</p>
-        : <EmbeddedViewTable properties={properties} rows={rows} height={height} onOpenNote={onOpenNote} />;
+        : (
+          <EmbeddedViewTable
+            properties={properties}
+            allProperties={allProperties}
+            rows={rows}
+            height={height}
+            storageKey={viewId ? `nodus-embed-cols:${databaseId}:${viewId}` : undefined}
+            onOpenNote={onOpenNote}
+          />
+        );
     case 'gallery':
       return <div className="px-3 pb-3"><GalleryView {...common} maxCards={EMBED_GALLERY_CARD_LIMIT} /></div>;
     case 'list':
@@ -256,7 +236,28 @@ export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '', notes = [
     setRowError(null);
     try {
       const created = await api.createNote({ title: 'New row' });
-      await api.addDatabaseNote(state.database.id, created.note.id, created.note.contentHash);
+      let currentHash = created.note.contentHash;
+      let attached = false;
+      if (spec.filters && spec.filters.length > 0 && typeof api.setNoteProperty === 'function') {
+        const resolved = resolveInlineEmbedFilters(spec.filters, state.database.properties, []);
+        for (const filter of resolved) {
+          if (filter.operator !== 'equals') continue;
+          const rawValue = filter.value;
+          if (typeof rawValue !== 'string' && typeof rawValue !== 'number' && typeof rawValue !== 'boolean') continue;
+          const updated = await api.setNoteProperty(created.note.id, {
+            databaseId: state.database.id,
+            propertyId: filter.propertyId,
+            value: rawValue,
+            baseHash: currentHash,
+            confirmCreate: true,
+          });
+          currentHash = updated.contentHash;
+          attached = true;
+        }
+      }
+      if (!attached) {
+        await api.addDatabaseNote(state.database.id, created.note.id, currentHash);
+      }
       viewDataService.invalidateDatabase(spec.databaseId);
       setReload((value) => value + 1);
       openEmbeddedRow(created.note.id);
@@ -295,29 +296,37 @@ export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '', notes = [
   }
 
   return (
-    <section aria-label={`Embedded database view: ${state.databaseName} / ${state.view.name}`} data-testid="nodus-view-embed" className="my-5 overflow-hidden rounded-md border bg-card">
-      <header className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-2">
-        <Database className="size-3.5 text-muted-foreground" aria-hidden="true" />
-        <span className="text-sm font-medium">{state.databaseName}</span>
-        <span className="text-xs text-muted-foreground">/ {state.view.name}</span>
-        <Badge variant="outline" className="capitalize">{state.layout.kind === 'unsupported' ? state.layout.requested : state.layout.kind}</Badge>
-        {spec.filters && spec.filters.length > 0 ? <Badge variant="outline">{spec.filters.length} inline {spec.filters.length === 1 ? 'filter' : 'filters'}</Badge> : null}
-        {state.layout.kind === 'kanban' || state.layout.kind === 'gallery' ? <Badge variant="outline" title="Renders a bounded preview; open the database for every record.">Experimental preview</Badge> : null}
-        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+    <section aria-label={`Embedded database view: ${state.databaseName} / ${state.view.name}`} data-testid="nodus-view-embed" className="my-5 overflow-hidden rounded-lg border bg-card shadow-2xs">
+      <header className="flex flex-col gap-2 border-b bg-card px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 items-center gap-2">
+          <Database className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="truncate text-sm font-semibold tracking-tight">{state.databaseName}</span>
+          <span className="truncate text-xs text-muted-foreground">{state.view.name}</span>
+          {spec.filters && spec.filters.length > 0 ? (
+            <Badge variant="outline" className="shrink-0 text-[10px] font-normal">
+              {spec.filters.length} {spec.filters.length === 1 ? 'filter' : 'filters'}
+            </Badge>
+          ) : null}
+          {state.layout.kind === 'kanban' || state.layout.kind === 'gallery' ? (
+            <Badge variant="outline" className="shrink-0 text-[10px] font-normal" title="Renders a bounded preview; open the database for every record.">
+              Preview
+            </Badge>
+          ) : null}
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <DatabaseOpenModeControl compact value={openMode} onChange={setOpenMode} ariaLabel={`Open ${state.databaseName} rows in`} />
           <Button
             type="button"
             size="xs"
-            variant="outline"
+            variant="default"
             disabled={creatingRow}
             aria-label={`New row in ${state.databaseName}`}
             title="Create a local note and add it to this database"
             onClick={() => void createEmbeddedRow()}
           >
-            {creatingRow ? 'Creating…' : '+ New row'}
+            <Plus data-icon="inline-start" />
+            {creatingRow ? 'Creating…' : 'New'}
           </Button>
-          <DatabaseOpenModeControl compact value={openMode} onChange={setOpenMode} ariaLabel={`Open ${state.databaseName} rows in`} />
-          <Badge variant="secondary" className="tabular-nums">{state.total} {state.total === 1 ? 'row' : 'rows'}</Badge>
-          <Badge variant="outline">Read-only</Badge>
         </div>
       </header>
       {rowError === null ? null : (
@@ -327,13 +336,12 @@ export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '', notes = [
         layout={state.layout}
         rows={state.rows}
         properties={state.properties}
+        allProperties={state.database.properties}
         height={spec.height}
         databaseId={spec.databaseId}
+        viewId={state.view.id}
         onOpenNote={openEmbeddedRow}
       />
-      {state.total > VIRTUALIZE_AFTER && state.layout.kind === 'table' ? (
-        <p className="border-t px-3 py-1.5 text-[11px] text-muted-foreground">Virtualised table: {state.total} rows, rendered on scroll.</p>
-      ) : null}
       {peekState !== null ? (
         <Suspense fallback={null}>
           <NotePeekSheet
