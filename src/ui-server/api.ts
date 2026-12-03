@@ -20,6 +20,7 @@ import { normalizeTagList, type TagOperation } from '../domain/tags.js';
 import { projectPropertyValues, type NotePropertyDefinition, type PropertyCatalog, type PropertyCatalogMutation, type PropertyOption } from '../properties/catalog.js';
 import { parseNote } from '../format/note-format.js';
 import { FileSystemVault, sha256Hex } from '../storage/fs/vault.js';
+import { listHtmlDocuments, readHtmlDocument } from './html-documents.js';
 import type { VaultStorageProvider } from '../storage/provider.js';
 import { isStorageError } from '../storage/errors.js';
 import { isInsideRoot } from '../storage/fs/safe-path.js';
@@ -501,6 +502,26 @@ export function createLocalApiMiddleware(
 
     if (method === 'GET' && path === '/api/attachments') {
       return sendJson(res, 200, { attachments: await (await getVault()).listAttachments() });
+    }
+
+    if (method === 'GET' && path === '/api/html-documents') {
+      return sendJson(res, 200, { documents: await listHtmlDocuments((await getVault()).root) });
+    }
+
+    if (method === 'GET' && path === '/api/html-documents/content') {
+      const documentPath = url.searchParams.get('path');
+      if (documentPath === null || documentPath.length > 512) throw new ApiError(400, 'INVALID_INPUT', 'Invalid HTML document path.');
+      const document = await readHtmlDocument((await getVault()).root, documentPath);
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Length': Buffer.byteLength(document.content),
+        'Content-Disposition': `inline; filename="${document.name.replace(/["\\\r\n]/g, '_')}"`,
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:",
+      });
+      res.end(document.content);
+      return;
     }
 
     if (method === 'GET' && path === '/api/attachments/open') {

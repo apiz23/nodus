@@ -20,7 +20,7 @@ const MULTI_ID = '44444444-4444-4444-8444-444444444444';
 const OPEN_ID = '55555555-5555-4555-8555-555555555555';
 const RESEARCH_ID = '66666666-6666-4666-8666-666666666666';
 
-interface StartedApi { server: Server; base: string }
+interface StartedApi { server: Server; base: string; dispose: () => Promise<void> }
 
 async function startApi(vaultPath: string): Promise<StartedApi> {
   const middleware = createLocalApiMiddleware({ vaultPath, now: () => LATER });
@@ -28,12 +28,13 @@ async function startApi(vaultPath: string): Promise<StartedApi> {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   if (typeof address !== 'object' || address === null) throw new Error('No test port');
-  return { server, base: `http://127.0.0.1:${address.port}` };
+  return { server, base: `http://127.0.0.1:${address.port}`, dispose: () => middleware.dispose() };
 }
 
 async function stopApi(started: StartedApi): Promise<void> {
   started.server.closeAllConnections();
   await new Promise<void>((resolve, reject) => started.server.close((error) => error ? reject(error) : resolve()));
+  await started.dispose();
 }
 
 async function json<T>(base: string, path: string, method = 'GET', body?: unknown): Promise<{ status: number; body: T }> {

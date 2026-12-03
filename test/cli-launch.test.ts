@@ -12,7 +12,7 @@ const cliEntry = join(repoRoot, 'bin', 'nodus.mjs');
 describe('Folder-as-a-Workspace CLI', () => {
   it('parses target folder and flags cleanly', () => {
     const defaults = parseCliArgs([], '/tmp/workspace');
-    expect(defaults.targetFolder).toBe('/tmp/workspace');
+    expect(defaults.targetFolder).toBe(resolve('/tmp/workspace'));
     expect(defaults.port).toBe(5173);
     expect(defaults.openBrowser).toBe(true);
     expect(defaults.autoSeed).toBe(true);
@@ -21,7 +21,7 @@ describe('Folder-as-a-Workspace CLI', () => {
       ['./notes-repo', '--port', '4200', '--no-open', '--no-seed', '--create', '--dev'],
       '/tmp/base',
     );
-    expect(parsed.targetFolder).toBe('/tmp/base/notes-repo');
+    expect(parsed.targetFolder).toBe(resolve('/tmp/base/notes-repo'));
     expect(parsed.port).toBe(4200);
     expect(parsed.openBrowser).toBe(false);
     expect(parsed.autoSeed).toBe(false);

@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
-import { AlertCircle, CheckCircle2, ChevronRight, CloudDownload, CloudUpload, Copy, FilePlus, FileText, Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ChevronRight, CloudDownload, CloudUpload, Copy, FileCode2, FilePlus, FileText, Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import type { ByobLocalChange, ByobLocalChangeKind } from '../../src/storage/index.js';
-import type { UiFolderImpact, UiNoteSummary, UiSearchResult } from '../../src/ui-server/dto';
+import type { UiFolderImpact, UiHtmlDocument, UiNoteSummary, UiSearchResult } from '../../src/ui-server/dto';
+import type { WorkspaceDocument } from './types';
 import {
   buildFolderChangeMap,
   changeKindCode,
@@ -40,14 +41,19 @@ interface FolderNode {
   storagePath: string;
   folders: Map<string, FolderNode>;
   notes: UiNoteSummary[];
+  htmlDocuments: UiHtmlDocument[];
 }
 
 type VisibleTreeRow =
   | { kind: 'folder'; key: string; folder: FolderNode; depth: number; parentFolderPath: string | null; position: number; setSize: number; noteCount: number }
-  | { kind: 'note'; key: string; note: UiNoteSummary; depth: number; parentFolderPath: string | null; position: number; setSize: number };
+  | { kind: 'note'; key: string; note: UiNoteSummary; depth: number; parentFolderPath: string | null; position: number; setSize: number }
+  | { kind: 'html'; key: string; document: UiHtmlDocument; depth: number; parentFolderPath: string | null; position: number; setSize: number };
 
 interface PageTreeProps {
   notes: UiNoteSummary[];
+  htmlDocuments?: readonly UiHtmlDocument[];
+  selectedDocumentPath?: string | null;
+  onOpenDocument?: (document: WorkspaceDocument) => void;
   results: UiSearchResult[];
   query: string;
   filtersActive: boolean;
@@ -95,12 +101,32 @@ function addNote(root: FolderNode, note: UiNoteSummary): void {
     let folder = current.folders.get(part);
     if (folder === undefined) {
       const storagePath = note.path.startsWith('notes/') ? `notes/${path}` : path;
-      folder = { name: part, path, storagePath, folders: new Map(), notes: [] };
+      folder = { name: part, path, storagePath, folders: new Map(), notes: [], htmlDocuments: [] };
       current.folders.set(part, folder);
     }
     current = folder;
   }
   current.notes.push(note);
+}
+
+function addHtmlDocument(root: FolderNode, document: UiHtmlDocument): void {
+  const parts = toDisplayPath(document.path).split('/').filter(Boolean);
+  const file = parts.pop();
+  if (file === undefined) return;
+
+  let current = root;
+  let path = '';
+  for (const part of parts) {
+    path = path === '' ? part : `${path}/${part}`;
+    let folder = current.folders.get(part);
+    if (folder === undefined) {
+      const storagePath = document.path.startsWith('notes/') ? `notes/${path}` : path;
+      folder = { name: part, path, storagePath, folders: new Map(), notes: [], htmlDocuments: [] };
+      current.folders.set(part, folder);
+    }
+    current = folder;
+  }
+  current.htmlDocuments.push(document);
 }
 
 function addFolder(root: FolderNode, storagePath: string): void {
@@ -115,7 +141,7 @@ function addFolder(root: FolderNode, storagePath: string): void {
     storage = storagePath.startsWith('notes/') ? `notes/${display}` : display;
     let folder = current.folders.get(part);
     if (folder === undefined) {
-      folder = { name: part, path: display, storagePath: storage, folders: new Map(), notes: [] };
+      folder = { name: part, path: display, storagePath: storage, folders: new Map(), notes: [], htmlDocuments: [] };
       current.folders.set(part, folder);
     }
     current = folder;
@@ -133,7 +159,7 @@ function folderPaths(root: FolderNode): string[] {
 function buildVisibleTreeRows(root: FolderNode, expanded: ReadonlySet<string>): VisibleTreeRow[] {
   const noteCounts = new Map<FolderNode, number>();
   const count = (node: FolderNode): number => {
-    let total = node.notes.length;
+    let total = node.notes.length + node.htmlDocuments.length;
     for (const folder of node.folders.values()) total += count(folder);
     noteCounts.set(node, total);
     return total;
@@ -144,7 +170,8 @@ function buildVisibleTreeRows(root: FolderNode, expanded: ReadonlySet<string>): 
   const visit = (node: FolderNode, depth: number, parentFolderPath: string | null) => {
     const folders = [...node.folders.values()].sort((a, b) => a.name.localeCompare(b.name));
     const notes = [...node.notes].sort((a, b) => a.title.localeCompare(b.title));
-    const setSize = folders.length + notes.length;
+    const htmlDocs = [...node.htmlDocuments].sort((a, b) => a.name.localeCompare(b.name));
+    const setSize = folders.length + notes.length + htmlDocs.length;
     folders.forEach((folder, index) => {
       rows.push({
         kind: 'folder', key: `folder:${folder.path}`, folder, depth, parentFolderPath,
@@ -155,6 +182,10 @@ function buildVisibleTreeRows(root: FolderNode, expanded: ReadonlySet<string>): 
     notes.forEach((note, index) => rows.push({
       kind: 'note', key: `note:${note.id}`, note, depth, parentFolderPath,
       position: folders.length + index + 1, setSize,
+    }));
+    htmlDocs.forEach((document, index) => rows.push({
+      kind: 'html', key: `html:${document.id}`, document, depth, parentFolderPath,
+      position: folders.length + notes.length + index + 1, setSize,
     }));
   };
   visit(root, 0, null);
@@ -184,6 +215,9 @@ function readExpanded(): Set<string> | null {
 
 export function PageTree({
   notes,
+  htmlDocuments = [],
+  selectedDocumentPath = null,
+  onOpenDocument,
   folders,
   folderError,
   treeInventoryPending = false,
@@ -227,11 +261,12 @@ export function PageTree({
   }, [syncChanges]);
   const folderChangeByPath = useMemo(() => buildFolderChangeMap(syncChanges), [syncChanges]);
   const tree = useMemo(() => {
-    const root: FolderNode = { name: '', path: '', storagePath: '', folders: new Map(), notes: [] };
+    const root: FolderNode = { name: '', path: '', storagePath: '', folders: new Map(), notes: [], htmlDocuments: [] };
     for (const path of folders) addFolder(root, path);
     for (const note of notes) addNote(root, note);
+    for (const document of htmlDocuments) addHtmlDocument(root, document);
     return root;
-  }, [folders, notes]);
+  }, [folders, notes, htmlDocuments]);
   const activeFolderPath = selectedId === null ? null : folderForNote(tree, selectedId);
 
   const initialNavigationPath = folderNavigation?.path;
@@ -681,7 +716,7 @@ export function PageTree({
               ))}
             </div>
           )
-        ) : tree.notes.length === 0 && tree.folders.size === 0 ? (
+        ) : tree.notes.length === 0 && tree.htmlDocuments.length === 0 && tree.folders.size === 0 ? (
           error !== null || folderError !== null ? null : (
             <div className="px-2 py-8 text-center">
               <FileText className="mx-auto mb-2 size-4 text-muted-foreground" />
@@ -714,6 +749,7 @@ export function PageTree({
                       index={virtualRow.index}
                       expanded={expanded}
                       selectedId={selectedId}
+                      selectedDocumentPath={selectedDocumentPath}
                       selectedFolderPath={selectedFolderPath}
                       activeTreeRowKey={activeTreeRowKey}
                       navigationLocked={navigationLocked || folderBusy || deleteFolderBusy}
@@ -725,6 +761,7 @@ export function PageTree({
                       onSelectFolder={setSelectedFolderPath}
                       onToggle={toggle}
                       onOpen={onOpen}
+                      onOpenDocument={onOpenDocument}
                       onCreateInFolder={onCreateInFolder}
                       onCreateSubfolder={beginFolderCreate}
                       onRenameFolder={(folder) => beginFolderEdit('rename', folder)}
@@ -848,6 +885,7 @@ function TreeRowContent({
   index,
   expanded,
   selectedId,
+  selectedDocumentPath,
   selectedFolderPath,
   activeTreeRowKey,
   navigationLocked,
@@ -856,6 +894,7 @@ function TreeRowContent({
   onSelectFolder,
   onToggle,
   onOpen,
+  onOpenDocument,
   onCreateInFolder,
   onCreateSubfolder,
   onRenameFolder,
@@ -876,6 +915,7 @@ function TreeRowContent({
   index: number;
   expanded: ReadonlySet<string>;
   selectedId: string | null;
+  selectedDocumentPath: string | null;
   selectedFolderPath: string | null;
   activeTreeRowKey: string | null;
   navigationLocked: boolean;
@@ -884,6 +924,7 @@ function TreeRowContent({
   onSelectFolder: (path: string) => void;
   onToggle: (path: string) => void;
   onOpen: (id: string) => void;
+  onOpenDocument?: (document: WorkspaceDocument) => void;
   onCreateInFolder: (folder: string) => void;
   onCreateSubfolder: (parent?: string) => void;
   onRenameFolder: (folder: FolderNode) => void;
@@ -954,6 +995,40 @@ function TreeRowContent({
           <DropdownMenuItem variant="destructive" onSelect={() => onDeleteFolder(folder)}><Trash2 />Delete folder</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+    </div>;
+  }
+
+  if (row.kind === 'html') {
+    const document = row.document;
+    const isSelected = document.path === selectedDocumentPath;
+    return <div className="group flex h-7 min-w-0 items-center rounded-[4px]">
+      <Button
+        ref={rowRef}
+        type="button"
+        variant="ghost"
+        role="treeitem"
+        data-tree-index={index}
+        aria-selected={isSelected}
+        aria-label={`${document.name} (HTML document)`}
+        aria-level={row.depth + 1}
+        aria-posinset={row.position}
+        aria-setsize={row.setSize}
+        tabIndex={rowTabIndex}
+        className={cn(
+          'h-7 min-w-0 flex-1 shrink justify-start gap-1.5 rounded-[4px] pr-2 text-left text-[13px] font-normal',
+          'hover:bg-sidebar-accent hover:text-sidebar-accent-foreground',
+          isSelected ? 'bg-success/12 font-medium text-sidebar-foreground' : 'text-sidebar-foreground/85',
+        )}
+        style={{ paddingLeft: `${6 + row.depth * 16 + 18}px` }}
+        onFocus={onFocus}
+        onClick={() => onOpenDocument?.({ id: document.id, path: document.path, name: document.name, kind: 'html' })}
+        disabled={navigationLocked || !onOpenDocument}
+        title={`${document.name}\n${document.path}`}
+      >
+        <FileCode2 className="size-4 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate">{document.name}</span>
+        <span className="shrink-0 font-mono text-[10px] uppercase text-muted-foreground">HTML</span>
+      </Button>
     </div>;
   }
 

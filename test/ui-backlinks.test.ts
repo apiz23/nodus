@@ -18,6 +18,7 @@ const DUP2 = 'eeeeeeee-5555-4555-8555-555555555555';
 interface StartedApi {
   server: Server;
   base: string;
+  dispose: () => Promise<void>;
 }
 
 async function startApi(vaultPath: string): Promise<StartedApi> {
@@ -31,7 +32,7 @@ async function startApi(vaultPath: string): Promise<StartedApi> {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const address = server.address();
   if (typeof address !== 'object' || address === null) throw new Error('No test port');
-  return { server, base: `http://127.0.0.1:${address.port}` };
+  return { server, base: `http://127.0.0.1:${address.port}`, dispose: () => middleware.dispose() };
 }
 
 async function stopApi(started: StartedApi): Promise<void> {
@@ -39,6 +40,7 @@ async function stopApi(started: StartedApi): Promise<void> {
   await new Promise<void>((resolve, reject) => {
     started.server.close((error) => (error ? reject(error) : resolve()));
   });
+  await started.dispose();
 }
 
 async function json<T>(

@@ -17,12 +17,13 @@ async function start(root: string) {
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   const address = server.address();
   if (!address || typeof address === 'string') throw new Error('No server');
-  return { server, base: `http://127.0.0.1:${address.port}` };
+  return { server, base: `http://127.0.0.1:${address.port}`, dispose: () => middleware.dispose() };
 }
 
-async function close(server: ReturnType<typeof createServer>) {
-  server.closeAllConnections();
-  await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+async function close(started: Awaited<ReturnType<typeof start>>) {
+  started.server.closeAllConnections();
+  await new Promise<void>((resolve, reject) => started.server.close((error) => error ? reject(error) : resolve()));
+  await started.dispose();
 }
 
 describe('knowledge insights API', () => {
@@ -44,7 +45,7 @@ describe('knowledge insights API', () => {
         expect(related.noteId).toBe(B);
         expect(related.related.length).toBeLessThanOrEqual(2);
         expect(related.related.map((item) => item.note.id)).not.toContain(B);
-      } finally { await close(started.server); }
+      } finally { await close(started); }
     });
   });
 
@@ -55,7 +56,7 @@ describe('knowledge insights API', () => {
       try {
         const response = await fetch(`${started.base}/api/notes/${A}/related`);
         expect(response.status).toBe(404);
-      } finally { await close(started.server); }
+      } finally { await close(started); }
     });
   });
 
@@ -73,7 +74,7 @@ describe('knowledge insights API', () => {
         const twoInsights = await (await fetch(`${two.base}/api/insights`)).json() as UiKnowledgeInsights;
         expect(oneInsights.metrics.linkedNotes).toBe(2);
         expect(twoInsights.metrics.linkedNotes).toBe(0);
-      } finally { await close(one.server); await close(two.server); }
+      } finally { await close(one); await close(two); }
     });
   });
 });
