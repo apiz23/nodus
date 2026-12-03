@@ -124,18 +124,18 @@ export function EmbeddedBody({ layout, rows, properties, allProperties, height, 
           />
         );
     case 'gallery':
-      return <div className="px-3 pb-3"><GalleryView {...common} maxCards={EMBED_GALLERY_CARD_LIMIT} /></div>;
+      return <div className="min-w-0 w-full max-w-full px-3 pb-3"><GalleryView {...common} maxCards={EMBED_GALLERY_CARD_LIMIT} /></div>;
     case 'list':
-      return <div className="px-3 pb-3"><ListView {...common} groupProperty={layout.groupProperty} /></div>;
+      return <div className="min-w-0 w-full max-w-full px-3 pb-3"><ListView {...common} groupProperty={layout.groupProperty} /></div>;
     case 'kanban':
-      return <div className="px-3 pb-3"><KanbanView {...common} property={layout.groupProperty} maxCards={EMBED_BOARD_CARD_LIMIT} maxColumns={EMBED_BOARD_COLUMN_LIMIT} /></div>;
+      return <div className="min-w-0 w-full max-w-full px-3 pb-3"><KanbanView {...common} property={layout.groupProperty} maxCards={EMBED_BOARD_CARD_LIMIT} maxColumns={EMBED_BOARD_COLUMN_LIMIT} /></div>;
     case 'calendar': {
       const events = projectCalendarEvents({
         databaseSources: [{ databaseId, startDatePropertyId: layout.startProperty.id, ...(layout.endProperty === undefined ? {} : { endDatePropertyId: layout.endProperty.id }) }],
         databaseRows: rows.map((row) => ({ databaseId, noteId: row.noteId, title: row.title, path: row.path, values: row.values, issues: row.issues })),
       });
       return (
-        <div className="px-3 pb-3">
+        <div className="min-w-0 w-full max-w-full px-3 pb-3">
           <CalendarView
             {...common}
             property={layout.startProperty}
@@ -296,7 +296,7 @@ export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '', notes = [
   }
 
   return (
-    <section aria-label={`Embedded database view: ${state.databaseName} / ${state.view.name}`} data-testid="nodus-view-embed" className="my-5 overflow-hidden rounded-lg border bg-card shadow-2xs">
+    <section aria-label={`Embedded database view: ${state.databaseName} / ${state.view.name}`} data-testid="nodus-view-embed" className="my-5 min-w-0 w-full max-w-full overflow-hidden rounded-lg border bg-card shadow-2xs">
       <header className="flex flex-col gap-2 border-b bg-card px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex min-w-0 items-center gap-2">
           <Database className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />

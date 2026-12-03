@@ -379,7 +379,7 @@ export function NotionTableView({
   const hasActiveFilters = query.trim() !== '' || filters.length > 0;
 
   return (
-    <div className="flex flex-col">
+    <div className="flex min-w-0 w-full max-w-full flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b bg-muted/20 px-3 py-2">
         <div className="relative min-w-[180px] flex-1 max-w-xs">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
@@ -598,7 +598,7 @@ export function NotionTableView({
 
       <div
         ref={viewportRef}
-        className="overflow-auto"
+        className="min-w-0 w-full max-w-full overflow-auto"
         style={{ maxHeight: effectiveHeight }}
         role="region"
         aria-label={ariaLabel}

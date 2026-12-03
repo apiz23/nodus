@@ -18,7 +18,7 @@ Your entire workspace lives on disk as plain `.md` files and JSON schemas with z
    - **Overview** — `Brief.md` alongside live open task stats.
    - **Tasks** — Kanban, Table, and Calendar views pre-filtered to that project.
    - **Notes & Specs** — Linked Markdown architecture notes, ADRs, and specs.
-3. **Starter Brain & Databases** — Out-of-the-box starter content including **Project: Nodus MVP** (`Brief.md`, `Architecture.md`, `BYO-Supabase-Sync.md`, and 4 Kanban tasks) and **Project: Work & Internship Log** (`Brief.md`, `QA-Bug-Report.md`, and daily log), alongside `Tasks & Bugs`, `Pipeline`, and `Training Log` databases.
+3. **Starter Brain & Databases** — Out-of-the-box starter content including **Project: Nodus MVP** (`Brief.md`, `Architecture.md`, `BYO-Supabase-Sync.md`, and 4 Kanban tasks) and **Project: Web App Launch** (`Brief.md`, `QA-Bug-Report.md`, and daily log), alongside `Tasks & Bugs`, `Pipeline`, and `Training Log` databases.
 4. **All Notes / Search (`Cmd/Ctrl + K`)** — Global wiki-linked knowledge graph and fast local search powered by a rebuildable SQLite FTS5 read cache (`.nodus/index.sqlite`).
 
 ## Quick Start

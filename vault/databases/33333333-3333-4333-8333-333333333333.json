@@ -20,27 +20,27 @@
       "options": [
         {
           "id": "e3000001-0000-4000-8000-000000000001",
-          "name": "O'Zone"
+          "name": "Atlas Web"
         },
         {
           "id": "e3000001-0000-4000-8000-000000000002",
-          "name": "O'Care"
+          "name": "Pulse Portal"
         },
         {
           "id": "e3000001-0000-4000-8000-000000000003",
-          "name": "O'Chat"
+          "name": "Beacon Chat"
         },
         {
           "id": "e3000001-0000-4000-8000-000000000004",
-          "name": "OTalk"
+          "name": "Echo Audio"
         },
         {
           "id": "e3000001-0000-4000-8000-000000000005",
-          "name": "OC Global Tech"
+          "name": "Shared Core"
         },
         {
           "id": "e3000001-0000-4000-8000-000000000006",
-          "name": "O'Track"
+          "name": "Relay Desk"
         }
       ]
     },

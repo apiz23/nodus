@@ -94,7 +94,7 @@ describe('editor layout and title field', () => {
     // Width, focus, connections, and page information moved into the `...` menu.
     expect(markup).not.toContain('aria-label="Use full editor width"');
     expect(markup).not.toContain('aria-label="Use comfortable editor width"');
-    expect(markup).toContain('max-w-[43rem]');
+    expect(markup).toContain('max-w-[56rem]');
   });
 
   it('removes the width cap in full writing mode while keeping responsive padding', () => {

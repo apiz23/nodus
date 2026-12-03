@@ -29,12 +29,12 @@ describe('local HTML document viewer API', () => {
   it('lists and serves standalone HTML documents with sandboxed CSP headers', async () => {
     root = await mkdtemp(join(tmpdir(), 'nodus-html-docs-'));
     const vault = join(root, 'vault');
-    await mkdir(join(vault, 'notes', 'OC Global Technology'), { recursive: true });
+    await mkdir(join(vault, 'notes', 'Demo Workspace'), { recursive: true });
     await mkdir(join(vault, 'attachments'), { recursive: true });
 
-    const html = '<!doctype html><html><head><title>Stack</title></head><body><h1>OTrack</h1></body></html>';
-    await writeFile(join(vault, 'notes', 'OC Global Technology', 'otrack-final-stack.html'), html, 'utf8');
-    await writeFile(join(vault, 'notes', 'OC Global Technology', 'note.md'), '# Regular note\n', 'utf8');
+    const html = '<!doctype html><html><head><title>Stack</title></head><body><h1>Relay Desk</h1></body></html>';
+    await writeFile(join(vault, 'notes', 'Demo Workspace', 'architecture-overview.html'), html, 'utf8');
+    await writeFile(join(vault, 'notes', 'Demo Workspace', 'note.md'), '# Regular note\n', 'utf8');
     await writeFile(join(vault, '.hidden.html'), '<p>hidden</p>', 'utf8');
     await writeFile(join(vault, 'attachments', 'ignored.html'), '<p>ignored</p>', 'utf8');
 
@@ -46,11 +46,11 @@ describe('local HTML document viewer API', () => {
       documents: Array<{ id: string; path: string; name: string; size: number }>;
     };
     expect(documents).toHaveLength(1);
-    expect(documents[0]?.path).toBe('notes/OC Global Technology/otrack-final-stack.html');
-    expect(documents[0]?.name).toBe('otrack-final-stack.html');
+    expect(documents[0]?.path).toBe('notes/Demo Workspace/architecture-overview.html');
+    expect(documents[0]?.name).toBe('architecture-overview.html');
 
     const contentRes = await fetch(
-      `${base}/api/html-documents/content?path=${encodeURIComponent('notes/OC Global Technology/otrack-final-stack.html')}`,
+      `${base}/api/html-documents/content?path=${encodeURIComponent('notes/Demo Workspace/architecture-overview.html')}`,
     );
     expect(contentRes.status).toBe(200);
     expect(contentRes.headers.get('content-type')).toBe('text/html; charset=utf-8');

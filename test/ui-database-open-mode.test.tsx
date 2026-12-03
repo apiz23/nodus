@@ -113,9 +113,9 @@ describe('DatabaseOpenModeControl', () => {
       value: 'full',
       onChange: () => {},
       compact: true,
-      ariaLabel: "Open O'Care rows in",
+      ariaLabel: 'Open Atlas Web rows in',
     }));
-    expect(markup).toContain('aria-label="Open O&#x27;Care rows in"');
+    expect(markup).toContain('aria-label="Open Atlas Web rows in"');
   });
 });
 
