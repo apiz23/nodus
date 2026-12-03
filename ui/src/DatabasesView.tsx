@@ -607,7 +607,19 @@ export function DatabasesView({
   const cardEditorRef = useRef<HTMLElement | null>(null);
   const datedTriggerRef = useRef<HTMLElement | null>(null);
   const preserveRowsForCalendarRefresh = useRef(false);
+  const editingRef = useRef<EditingProperty | null>(null);
+  editingRef.current = editing;
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    const onVaultChanged = () => {
+      if (editingRef.current !== null || saving || schemaSaving) return;
+      preserveRowsForCalendarRefresh.current = true;
+      setReloadVersion((value) => value + 1);
+      setTasksReloadVersion((value) => value + 1);
+    };
+    window.addEventListener('nodus:vault-changed', onVaultChanged);
+    return () => window.removeEventListener('nodus:vault-changed', onVaultChanged);
+  }, [saving, schemaSaving]);
   useEffect(() => {
     let active = true;
     setTasksLoading(true); setTasksError(null);

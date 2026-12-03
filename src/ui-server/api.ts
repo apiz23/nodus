@@ -102,6 +102,8 @@ import type {
   UiTasksResponse,
   UiToggleTaskInput,
   UiToggleTaskResponse,
+  UiVaultChangeEvent,
+  UiVaultChangeScope,
 } from './dto.js';
 import { pickFolder } from './folder-picker.js';
 import { applicationPreferencesPath, gettingStartedCompleted, readLastVaultPreference, setGettingStartedCompleted, writeLastVaultPreference } from './app-preferences.js';
@@ -187,6 +189,78 @@ export function createLocalApiMiddleware(
   let startupPromise: Promise<void> | undefined;
   let disposed = false;
   let disposalPromise: Promise<void> | undefined;
+  const sseClients = new Set<ServerResponse>();
+  let pendingEventVaultPath: string | null = null;
+  const pendingEventScopes = new Set<UiVaultChangeScope>();
+  let eventFlushTimer: ReturnType<typeof setTimeout> | undefined;
+  let keepaliveTimer: ReturnType<typeof setInterval> | undefined;
+
+  const stopKeepaliveIfIdle = (): void => {
+    if (sseClients.size === 0 && keepaliveTimer !== undefined) {
+      clearInterval(keepaliveTimer);
+      keepaliveTimer = undefined;
+    }
+  };
+
+  const writeSseFrame = (res: ServerResponse, chunk: string): void => {
+    if (res.writableEnded || res.destroyed) {
+      sseClients.delete(res);
+      stopKeepaliveIfIdle();
+      return;
+    }
+    try {
+      res.write(chunk);
+    } catch {
+      sseClients.delete(res);
+      stopKeepaliveIfIdle();
+    }
+  };
+
+  const broadcastSseEvent = (eventName: string, payload: unknown): void => {
+    if (disposed || sseClients.size === 0) return;
+    const frame = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const client of [...sseClients]) {
+      writeSseFrame(client, frame);
+    }
+  };
+
+  const scheduleVaultChangeBroadcast = (vaultPath: string | null, scope: UiVaultChangeScope): void => {
+    if (disposed || sseClients.size === 0) return;
+    if (pendingEventVaultPath !== vaultPath) {
+      pendingEventScopes.clear();
+      pendingEventVaultPath = vaultPath;
+    }
+    pendingEventScopes.add(scope);
+    if (eventFlushTimer !== undefined) return;
+    eventFlushTimer = setTimeout(() => {
+      eventFlushTimer = undefined;
+      if (disposed || sseClients.size === 0 || pendingEventScopes.size === 0) {
+        pendingEventScopes.clear();
+        return;
+      }
+      const scopes = pendingEventScopes.has('all')
+        ? (['all'] satisfies UiVaultChangeScope[])
+        : [...pendingEventScopes];
+      const payload: UiVaultChangeEvent = {
+        vaultPath: pendingEventVaultPath,
+        scopes,
+        timestamp: clock(),
+      };
+      pendingEventScopes.clear();
+      broadcastSseEvent('vault-changed', payload);
+    }, 150);
+    eventFlushTimer.unref();
+  };
+
+  const ensureKeepalive = (): void => {
+    if (keepaliveTimer !== undefined || sseClients.size === 0) return;
+    keepaliveTimer = setInterval(() => {
+      for (const client of [...sseClients]) {
+        writeSseFrame(client, ': keepalive\n\n');
+      }
+    }, 25_000);
+    keepaliveTimer.unref();
+  };
   type KnowledgeSnapshot = { notes: Note[]; hashes: Map<string, string>; catalog: PropertyCatalog; catalogIssue?: string };
   const loadKnowledgeSnapshot = async (vault: FileSystemVault): Promise<KnowledgeSnapshot> => {
     const stored = await vault.snapshotNotesWithHashes();
@@ -283,6 +357,17 @@ export function createLocalApiMiddleware(
   const markProjectionCachesDirty = () => {
     for (const index of indexes.values()) index.markDirty();
     for (const index of relationIndexes.values()) index.markDirty();
+  };
+  const ensureVaultWatcher = (vault: FileSystemVault): void => {
+    if (!options.watchSnapshots || disposed) return;
+    vault.startDatabaseSnapshotLifecycle({
+      onInvalidate: markProjectionCachesDirty,
+      onFileChange: (filename, event) => {
+        if (activeVaultPath !== vault.root) return;
+        const scope = classifyVaultFileChange(filename, event);
+        if (scope !== null) scheduleVaultChangeBroadcast(vault.root, scope);
+      },
+    });
   };
   const backlinkIndex = { markDirty() {
     if (options.watchSnapshots) {
@@ -398,7 +483,7 @@ export function createLocalApiMiddleware(
       throw new ApiError(409, 'STALE_VAULT', 'The active vault changed. Reopen Templates in the current vault.');
     }
     if (disposed) throw new ApiError(503, 'SERVER_SHUTTING_DOWN', 'The local API is shutting down.');
-    if (options.watchSnapshots) vault.startDatabaseSnapshotLifecycle({ onInvalidate: markProjectionCachesDirty });
+    ensureVaultWatcher(vault);
     return vault;
   };
 
@@ -448,6 +533,8 @@ export function createLocalApiMiddleware(
     setupState = null;
     indexes.clear();
     relationIndexes.clear();
+    ensureVaultWatcher(nextVault);
+    scheduleVaultChangeBroadcast(nextVault.root, 'all');
     return status;
   };
 
@@ -484,6 +571,33 @@ export function createLocalApiMiddleware(
 
     const method = req.method ?? 'GET';
     const path = url.pathname.replace(/\/+$/, '') || '/';
+
+    if (method === 'GET' && path === '/api/events') {
+      await ensureStartup();
+      if (setupState === null && activeVaultPath !== null) {
+        await getVault().catch(() => undefined);
+      }
+      if (disposed) throw new ApiError(503, 'SERVER_SHUTTING_DOWN', 'The local API is shutting down.');
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+      sseClients.add(res);
+      ensureKeepalive();
+      const cleanup = (): void => {
+        sseClients.delete(res);
+        stopKeepaliveIfIdle();
+      };
+      req.once('close', cleanup);
+      res.once('close', cleanup);
+      writeSseFrame(
+        res,
+        `event: ready\ndata: ${JSON.stringify({ vaultPath: activeVaultPath, scopes: [], timestamp: clock() } satisfies UiVaultChangeEvent)}\n\n`,
+      );
+      return;
+    }
 
     if (method === 'GET' && path === '/api/assets/image') {
       const imagePath = url.searchParams.get('path');
@@ -1813,6 +1927,23 @@ export function createLocalApiMiddleware(
   middleware.dispose = () => {
     if (disposalPromise) return disposalPromise;
     disposed = true;
+    if (eventFlushTimer !== undefined) {
+      clearTimeout(eventFlushTimer);
+      eventFlushTimer = undefined;
+    }
+    if (keepaliveTimer !== undefined) {
+      clearInterval(keepaliveTimer);
+      keepaliveTimer = undefined;
+    }
+    pendingEventScopes.clear();
+    for (const client of [...sseClients]) {
+      try {
+        if (!client.writableEnded && !client.destroyed) client.end();
+      } catch {
+        // Ignore socket close errors during shutdown.
+      }
+    }
+    sseClients.clear();
     disposalPromise = (async () => {
       await startupPromise?.catch(() => undefined);
       await vaultPromise?.catch(() => undefined);
@@ -3201,6 +3332,18 @@ export function storageStatus(code: string): number {
   }
 }
 
+
+function classifyVaultFileChange(filename: string | null, event: string): UiVaultChangeScope | null {
+  if (filename === null) return 'all';
+  const normalized = filename.replaceAll('\\', '/').trim();
+  if (normalized === '') return 'all';
+  const lower = normalized.toLowerCase();
+  if (lower.endsWith('.md')) return 'notes';
+  if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'htmlDocuments';
+  if (lower.startsWith('databases/') && lower.endsWith('.json')) return 'databases';
+  if (event === 'rename' && !normalized.split('/').pop()?.includes('.')) return 'all';
+  return null;
+}
 
 function parseBoundedInteger(value: string | null, fallback: number, min: number, max: number, field: string): number {
   if (value === null) return fallback;

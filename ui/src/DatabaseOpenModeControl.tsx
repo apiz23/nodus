@@ -34,7 +34,7 @@ export function DatabaseOpenModeControl({
   return (
     <Select value={value} onValueChange={(next) => onChange(next as DatabaseOpenMode)}>
       <SelectTrigger
-        className={compact ? 'h-7 gap-1.5 text-[11px]' : 'h-8 gap-1.5 text-xs'}
+        className={compact ? 'h-7 w-auto shrink-0 gap-1.5 px-2 text-[11px]' : 'h-8 w-auto shrink-0 gap-1.5 text-xs'}
         aria-label={ariaLabel}
         title="Choose how clicking a database row opens the record"
       >

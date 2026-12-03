@@ -23,7 +23,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { api, ApiError } from './api';
 import { ErrorBoundary } from './ErrorBoundary';
-import { createQuickTask, findTasksDatabase } from './quickCapture';
+import { createQuickTask, findTasksDatabase, findWorkspaceWorkDatabase } from './quickCapture';
 import { SidebarToggle } from './SidebarToggle';
 import { localToday } from './task-view';
 import type { SaveState } from './types';
@@ -31,7 +31,7 @@ import { WeeklyDigestDialog } from './WeeklyDigestDialog';
 
 const CodeMirrorEditor = lazy(() => import('./editor/CodeMirrorEditor').then((module) => ({ default: module.CodeMirrorEditor })));
 
-export { findTasksDatabase };
+export { findTasksDatabase, findWorkspaceWorkDatabase };
 
 export interface TodayViewProps {
   vaultKey?: string;
@@ -85,9 +85,9 @@ export function selectActiveFocusRows(
 ): ActiveFocusItem[] {
   const statusProp = database.properties.find((prop) => prop.type === 'select' && prop.name.trim().toLowerCase() === 'status');
   const dueProp = database.properties.find((prop) => prop.type === 'date' && prop.name.trim().toLowerCase() === 'due date')
-    ?? database.properties.find((prop) => prop.type === 'date' && prop.name.trim().toLowerCase() === 'date');
-  const priorityProp = database.properties.find((prop) => prop.type === 'select' && prop.name.trim().toLowerCase() === 'priority');
-  const projectProp = database.properties.find((prop) => prop.name.trim().toLowerCase() === 'project');
+    ?? database.properties.find((prop) => prop.type === 'date' && ['date', 'reported date', 'run date', 'date tested'].includes(prop.name.trim().toLowerCase()));
+  const priorityProp = database.properties.find((prop) => prop.type === 'select' && ['priority', 'severity'].includes(prop.name.trim().toLowerCase()));
+  const projectProp = database.properties.find((prop) => ['project', 'project tag'].includes(prop.name.trim().toLowerCase()));
 
   const items: ActiveFocusItem[] = [];
   for (const row of rows) {
@@ -97,7 +97,8 @@ export function selectActiveFocusRows(
     const priorityLabel = resolveSelectLabel(priorityProp, priorityProp ? row.values[priorityProp.id] : undefined);
     const projectLabel = resolveSelectLabel(projectProp, projectProp ? row.values[projectProp.id] : undefined);
 
-    const isDoing = statusLabel?.trim().toLowerCase() === 'doing';
+    const normalizedStatus = statusLabel?.trim().toLowerCase() ?? '';
+    const isDoing = normalizedStatus === 'doing' || normalizedStatus === 'in progress' || normalizedStatus === 'to verify/test';
     const isDueToday = dueDate === today;
     if (isDoing || isDueToday) {
       items.push({ row, statusLabel, dueDate, priorityLabel, projectLabel });
@@ -143,7 +144,7 @@ export function TodayView({
   dirtyRef.current = dirty;
   notesRef.current = notes;
 
-  const tasksDb = useMemo(() => findTasksDatabase(databases), [databases]);
+  const tasksDb = useMemo(() => findWorkspaceWorkDatabase(databases), [databases]);
   const [focusRows, setFocusRows] = useState<UiDatabaseRow[]>([]);
   const [focusLoading, setFocusLoading] = useState(false);
   const [focusError, setFocusError] = useState<string | null>(null);
