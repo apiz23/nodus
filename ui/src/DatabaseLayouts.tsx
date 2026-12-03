@@ -65,8 +65,8 @@ export function KanbanView(props: LayoutProps & { maxCards?: number; maxColumns?
   const cardsPerColumn = props.maxCards === undefined ? undefined : Math.max(1, Math.floor(props.maxCards / Math.max(1, columns.length)));
   const shownCards = columns.reduce((total, column) => total + (cardsPerColumn === undefined ? column.rows.length : Math.min(column.rows.length, cardsPerColumn)), 0);
   const limited = shownCards < props.rows.length || hiddenColumns > 0;
-  return <section aria-label={`Kanban grouped by ${props.property.name}`} className="my-4 flex flex-col gap-2">
-    <div className="flex gap-3 overflow-x-auto pb-3">
+  return <section aria-label={`Kanban grouped by ${props.property.name}`} className="my-4 flex min-w-0 w-full max-w-full flex-col gap-2">
+    <div className="flex min-w-0 w-full max-w-full gap-3 overflow-x-auto pb-3">
       {columns.map((column) => {
         const cards = cardsPerColumn === undefined ? column.rows : column.rows.slice(0, cardsPerColumn);
         return <section key={column.id} aria-label={`${column.name} column`} className="flex w-64 shrink-0 flex-col gap-2 rounded-md bg-muted/40 p-2">
@@ -106,8 +106,8 @@ export function ListView(props: Omit<LayoutProps, 'property'> & { groupProperty?
     initialRect: { width: 1024, height: 640 },
   });
   const virtualItems = virtualizer.getVirtualItems();
-  return <section aria-label="Database list view" className="my-4">
-    <div ref={viewportRef} role="region" aria-label="Database list records" tabIndex={0} className="max-h-[70vh] overflow-auto rounded-md border bg-card">
+  return <section aria-label="Database list view" className="my-4 min-w-0 w-full max-w-full">
+    <div ref={viewportRef} role="region" aria-label="Database list records" tabIndex={0} className="max-h-[70vh] min-w-0 w-full max-w-full overflow-auto rounded-md border bg-card">
       <div role="list" aria-label="Database records" className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
         {virtualItems.map((virtualItem) => {
           const item = items[virtualItem.index]!;
@@ -204,7 +204,7 @@ export function CalendarView(props: LayoutProps & { endProperty?: Property; maxU
     setMonth(next.slice(0, 7));
     requestAnimationFrame(() => dateButtons.current.get(next)?.focus());
   };
-  return <section aria-label={`Calendar by ${props.property.name}${props.endProperty ? ` through ${props.endProperty.name}` : ''}`} className="my-4 flex min-w-0 flex-col gap-3">
+  return <section aria-label={`Calendar by ${props.property.name}${props.endProperty ? ` through ${props.endProperty.name}` : ''}`} className="my-4 flex min-w-0 w-full max-w-full flex-col gap-3">
     <div className="flex flex-wrap items-center gap-2">
       <div role="group" aria-label="Calendar view" className="flex gap-1">{(['month', 'week', 'day', 'timeline'] as const).map((view) => <Button key={view} size="sm" variant={mode === view ? 'secondary' : 'outline'} aria-pressed={mode === view} onClick={() => { setMode(view); setMonth(selectedDate.slice(0, 7)); }}>{view[0]!.toUpperCase() + view.slice(1)}</Button>)}</div>
       <div className="flex items-center gap-1">
@@ -215,7 +215,7 @@ export function CalendarView(props: LayoutProps & { endProperty?: Property; maxU
       <Button size="sm" variant="ghost" onClick={() => { setMonth(today.slice(0, 7)); setSelectedDate(today); }}>Today</Button>
       {mode === 'month' || mode === 'timeline' ? <label className="flex min-w-0 items-center gap-2 text-xs">Month<Input type="month" className="w-40 max-w-full" value={month} onChange={(event) => { const value = event.currentTarget.value; if (monthDays(value).length) { setMonth(value); setSelectedDate(`${value}-01`); } }} /></label> : null}
     </div>
-    {mode === 'month' || mode === 'week' ? <div role="region" aria-label="Calendar dates" tabIndex={0} className="min-w-0 overflow-x-auto rounded-md border [&>[data-slot=table-container]]:overflow-visible">
+    {mode === 'month' || mode === 'week' ? <div role="region" aria-label="Calendar dates" tabIndex={0} className="min-w-0 w-full max-w-full overflow-x-auto rounded-md border [&>[data-slot=table-container]]:overflow-visible">
       <Table className="w-full min-w-[42rem] table-fixed text-xs" aria-label={monthLabel}>
         <TableHeader><TableRow>{['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => <TableHead key={day} scope="col" className="p-2 font-medium whitespace-normal text-muted-foreground">{day}</TableHead>)}</TableRow></TableHeader>
         <TableBody>{Array.from({ length: days.length / 7 }, (_, week) => <TableRow key={week}>{days.slice(week * 7, week * 7 + 7).map((date, index) => <TableCell key={date ?? `blank-${index}`} className="border-t border-r p-1 align-top whitespace-normal last:border-r-0">
@@ -246,7 +246,7 @@ export function CalendarView(props: LayoutProps & { endProperty?: Property; maxU
 export function GalleryView(props: Omit<LayoutProps, 'property'> & { maxCards?: number }) {
   const cards = props.maxCards === undefined ? props.rows : props.rows.slice(0, Math.max(0, props.maxCards));
   const limited = cards.length < props.rows.length;
-  return <section aria-label="Database gallery view" className="my-4 flex min-w-0 flex-col gap-2">
+  return <section aria-label="Database gallery view" className="my-4 flex min-w-0 w-full max-w-full flex-col gap-2">
     {props.rows.length === 0 ? <p className="rounded-md border border-dashed px-4 py-8 text-center text-sm text-muted-foreground">No records match this view.</p> :
       <div role="list" aria-label="Database gallery records" className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {cards.map((row) => <article key={row.noteId} role="listitem" aria-label={row.title} className="min-w-0 overflow-hidden rounded-md border bg-card">

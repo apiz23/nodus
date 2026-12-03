@@ -179,6 +179,9 @@ export function liveBlocks(options: LiveBlocksOptions = {}): Extension {
     EditorView.baseTheme({
       '.cm-live-block': {
         margin: '0.85rem 0',
+        minWidth: 0,
+        maxWidth: '100%',
+        width: '100%',
       },
       '.cm-live-block > section': {
         marginTop: '0',

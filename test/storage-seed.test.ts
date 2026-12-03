@@ -138,11 +138,11 @@ describe('starter workspace seeding and daily notes', () => {
         expect(projectProp?.type).toBe('select');
         expect(projectProp?.options?.map((opt) => opt.name)).toEqual([
           'Nodus MVP',
-          'Work & Internship Log',
+          'Web App Launch',
           'Personal',
         ]);
         const nodusMvpOptionId = projectProp!.options!.find((opt) => opt.name === 'Nodus MVP')!.id;
-        const workLogOptionId = projectProp!.options!.find((opt) => opt.name === 'Work & Internship Log')!.id;
+        const workLogOptionId = projectProp!.options!.find((opt) => opt.name === 'Web App Launch')!.id;
 
         for (const { view } of health.databaseViews) {
           expect(diagnoseDatabaseView(view, schemas.get(view.databaseId))).toEqual([]);
@@ -156,8 +156,8 @@ describe('starter workspace seeding and daily notes', () => {
         expect(byPath.has('notes/Projects/Nodus MVP/Brief.md')).toBe(true);
         expect(byPath.has('notes/Projects/Nodus MVP/Architecture.md')).toBe(true);
         expect(byPath.has('notes/Projects/Nodus MVP/BYO-Supabase-Sync.md')).toBe(true);
-        expect(byPath.has('notes/Projects/Work & Internship Log/Brief.md')).toBe(true);
-        expect(byPath.has('notes/Projects/Work & Internship Log/QA-Bug-Report.md')).toBe(true);
+        expect(byPath.has('notes/Projects/Web App Launch/Brief.md')).toBe(true);
+        expect(byPath.has('notes/Projects/Web App Launch/QA-Bug-Report.md')).toBe(true);
         expect(byPath.has(`notes/daily/${today}.md`)).toBe(true);
 
         let nodusMvpRows = 0;
@@ -175,8 +175,8 @@ describe('starter workspace seeding and daily notes', () => {
         for (const hubDocPath of [
           'notes/Welcome.md',
           'notes/Projects/Nodus MVP/Brief.md',
-          'notes/Projects/Work & Internship Log/Brief.md',
-          'notes/Projects/Work & Internship Log/QA-Bug-Report.md',
+          'notes/Projects/Web App Launch/Brief.md',
+          'notes/Projects/Web App Launch/QA-Bug-Report.md',
         ]) {
           const doc = byPath.get(hubDocPath)!;
           for (const link of parseWikiLinks(doc.body)) {

@@ -9,12 +9,17 @@ export const editorTheme = EditorView.theme(
       lineHeight: '1.7',
       fontFamily: 'var(--font-sans)',
       height: 'auto',
+      minWidth: 0,
+      maxWidth: '100%',
     },
     '.cm-content': {
       caretColor: 'var(--success)',
       padding: 0,
       fontFamily: 'inherit',
       minHeight: '42vh',
+      minWidth: 0,
+      maxWidth: '100%',
+      flexShrink: 1,
     },
     '.cm-cursor': {
       borderLeftColor: 'var(--success)',
@@ -45,6 +50,8 @@ export const editorTheme = EditorView.theme(
       overflow: 'visible',
       fontFamily: 'inherit',
       lineHeight: 'inherit',
+      minWidth: 0,
+      maxWidth: '100%',
     },
     '.cm-placeholder': {
       color: 'var(--muted-foreground)',

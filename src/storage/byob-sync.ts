@@ -24,7 +24,7 @@ const CONFIG_VERSION = 1;
 const SYNC_TEXT_PREFIXES = ['notes', 'databases', 'database-views', 'templates'] as const;
 const SYNC_TEXT_EXTENSIONS = new Set(['.md', '.markdown', '.txt', '.json', '.yaml', '.yml']);
 /**
- * Binary assets live beside notes (for example `notes/Projects/O'Track/assets/*.png`)
+ * Binary assets live beside notes (for example `notes/Projects/Relay Desk/assets/*.png`)
  * and are synced through the Supabase attachment bucket plus the manifest, never
  * through the UTF-8 text table.
  */

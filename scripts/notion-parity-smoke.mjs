@@ -199,7 +199,7 @@ try {
     workspaceId: 'e2e-team',
   });
 
-  const rowTitle = "O'Care release";
+  const rowTitle = 'Pulse Portal release';
   const hostTitle = 'Release index';
   const diagramTitle = 'Architecture';
   await request('/api/databases', 'POST', {

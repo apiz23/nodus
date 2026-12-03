@@ -1,26 +1,20 @@
 #!/usr/bin/env node
 /**
- * Seed the OC Global Technology hub-and-spoke QA workspace modeled on the
- * user's Notion intranet + staging workflows:
- * - Home hub, Internship & QA Dashboard, QA Reporting Guide, agent-conventions, Proposal
- * - Project hubs: O'Zone, O'Care, O'Chat (mobile checklist), OTalk (QA report),
- *   OC Global Tech (labelled DB views), O'Track (spec tree with subpages)
+ * Seed the generic Demo Workspace hub-and-spoke Markdown vault:
+ * - Home hub, QA Reporting Guide, agent-conventions, Launch Media Brief
+ * - Project hubs: Atlas Web, Pulse Portal, Beacon Chat (mobile checklist), Echo Audio (QA report),
+ *   Shared Core (labelled DB views), Relay Desk (spec tree with subpages)
  * - 4 shared databases: Documentation & UI Checklist, Bug Tracker (autoId + relation),
  *   Test Case Repository (autoId + Linked Bugs + Bug Count rollup), Test Run Log (autoId + Pass Rate formula)
  * - Master saved views embedded across project hubs via inline `filter:` overrides (zero view sprawl)
  * - Zero plaintext secrets
  *
- *   node scripts/seed-note-composition-demo.mjs /tmp/nodus-ocgt-demo
+ *   node scripts/seed-note-composition-demo.mjs /tmp/nodus-demo
  *   node scripts/seed-note-composition-demo.mjs vault --force
  */
-import { access, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { otrackProposalBaseBody, otrackSubpages } from './otrack-demo-data.mjs';
-
-const scriptDir = dirname(fileURLToPath(import.meta.url));
-const repoOtrackAssetsDir = resolve(scriptDir, '..', 'vault', 'notes', 'OC Global Technology', 'Projects', "O'Track", 'assets');
+import { access, mkdir, rm, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { relayDeskProposalBaseBody, relayDeskSubpages } from './relay-desk-demo-data.mjs';
 
 const args = process.argv.slice(2);
 const force = args.includes('--force');
@@ -112,12 +106,12 @@ const P = {
 
 const select = (id, name) => ({ id, name });
 const projectOptions = (prefix) => [
-  select(`${prefix}1`, "O'Zone"),
-  select(`${prefix}2`, "O'Care"),
-  select(`${prefix}3`, "O'Chat"),
-  select(`${prefix}4`, 'OTalk'),
-  select(`${prefix}5`, 'OC Global Tech'),
-  select(`${prefix}6`, "O'Track"),
+  select(`${prefix}1`, 'Atlas Web'),
+  select(`${prefix}2`, 'Pulse Portal'),
+  select(`${prefix}3`, 'Beacon Chat'),
+  select(`${prefix}4`, 'Echo Audio'),
+  select(`${prefix}5`, 'Shared Core'),
+  select(`${prefix}6`, 'Relay Desk'),
 ];
 const featureOptions = (prefix) => [
   select(`${prefix}1`, 'Auth'),
@@ -133,12 +127,12 @@ const O = {
   trackUi: 'e1000001-0000-4000-8000-000000000001',
   trackManual: 'e1000001-0000-4000-8000-000000000002',
   trackDataPrep: 'e1000001-0000-4000-8000-000000000003',
-  docsProjOzone: 'e1000002-0000-4000-8000-000000000001',
-  docsProjOcare: 'e1000002-0000-4000-8000-000000000002',
-  docsProjOchat: 'e1000002-0000-4000-8000-000000000003',
-  docsProjOtalk: 'e1000002-0000-4000-8000-000000000004',
-  docsProjOcgt: 'e1000002-0000-4000-8000-000000000005',
-  docsProjOtrack: 'e1000002-0000-4000-8000-000000000006',
+  docsProjAtlas: 'e1000002-0000-4000-8000-000000000001',
+  docsProjPulse: 'e1000002-0000-4000-8000-000000000002',
+  docsProjBeacon: 'e1000002-0000-4000-8000-000000000003',
+  docsProjEcho: 'e1000002-0000-4000-8000-000000000004',
+  docsProjShared: 'e1000002-0000-4000-8000-000000000005',
+  docsProjRelay: 'e1000002-0000-4000-8000-000000000006',
   docsFeatAuth: 'e1000003-0000-4000-8000-000000000001',
   docsFeatFeed: 'e1000003-0000-4000-8000-000000000002',
   docsFeatUpload: 'e1000003-0000-4000-8000-000000000003',
@@ -158,12 +152,12 @@ const O = {
   bugInProgress: 'e2000002-0000-4000-8000-000000000002',
   bugToVerify: 'e2000002-0000-4000-8000-000000000003',
   bugDone: 'e2000002-0000-4000-8000-000000000004',
-  bugProjOzone: 'e2000003-0000-4000-8000-000000000001',
-  bugProjOcare: 'e2000003-0000-4000-8000-000000000002',
-  bugProjOchat: 'e2000003-0000-4000-8000-000000000003',
-  bugProjOtalk: 'e2000003-0000-4000-8000-000000000004',
-  bugProjOcgt: 'e2000003-0000-4000-8000-000000000005',
-  bugProjOtrack: 'e2000003-0000-4000-8000-000000000006',
+  bugProjAtlas: 'e2000003-0000-4000-8000-000000000001',
+  bugProjPulse: 'e2000003-0000-4000-8000-000000000002',
+  bugProjBeacon: 'e2000003-0000-4000-8000-000000000003',
+  bugProjEcho: 'e2000003-0000-4000-8000-000000000004',
+  bugProjShared: 'e2000003-0000-4000-8000-000000000005',
+  bugProjRelay: 'e2000003-0000-4000-8000-000000000006',
   bugFeatAuth: 'e2000004-0000-4000-8000-000000000001',
   bugFeatFeed: 'e2000004-0000-4000-8000-000000000002',
   bugFeatUpload: 'e2000004-0000-4000-8000-000000000003',
@@ -172,12 +166,12 @@ const O = {
   bugFeatSettings: 'e2000004-0000-4000-8000-000000000006',
 
   // Tests
-  testProjOzone: 'e3000001-0000-4000-8000-000000000001',
-  testProjOcare: 'e3000001-0000-4000-8000-000000000002',
-  testProjOchat: 'e3000001-0000-4000-8000-000000000003',
-  testProjOtalk: 'e3000001-0000-4000-8000-000000000004',
-  testProjOcgt: 'e3000001-0000-4000-8000-000000000005',
-  testProjOtrack: 'e3000001-0000-4000-8000-000000000006',
+  testProjAtlas: 'e3000001-0000-4000-8000-000000000001',
+  testProjPulse: 'e3000001-0000-4000-8000-000000000002',
+  testProjBeacon: 'e3000001-0000-4000-8000-000000000003',
+  testProjEcho: 'e3000001-0000-4000-8000-000000000004',
+  testProjShared: 'e3000001-0000-4000-8000-000000000005',
+  testProjRelay: 'e3000001-0000-4000-8000-000000000006',
   testModUi: 'e3000002-0000-4000-8000-000000000001',
   testModApi: 'e3000002-0000-4000-8000-000000000002',
   testModData: 'e3000002-0000-4000-8000-000000000003',
@@ -200,12 +194,12 @@ const O = {
   testLow: 'e3000006-0000-4000-8000-000000000003',
 
   // Test Runs
-  runProjOzone: 'e4000001-0000-4000-8000-000000000001',
-  runProjOcare: 'e4000001-0000-4000-8000-000000000002',
-  runProjOchat: 'e4000001-0000-4000-8000-000000000003',
-  runProjOtalk: 'e4000001-0000-4000-8000-000000000004',
-  runProjOcgt: 'e4000001-0000-4000-8000-000000000005',
-  runProjOtrack: 'e4000001-0000-4000-8000-000000000006',
+  runProjAtlas: 'e4000001-0000-4000-8000-000000000001',
+  runProjPulse: 'e4000001-0000-4000-8000-000000000002',
+  runProjBeacon: 'e4000001-0000-4000-8000-000000000003',
+  runProjEcho: 'e4000001-0000-4000-8000-000000000004',
+  runProjShared: 'e4000001-0000-4000-8000-000000000005',
+  runProjRelay: 'e4000001-0000-4000-8000-000000000006',
 };
 
 const databases = [
@@ -345,18 +339,18 @@ const views = [
 ];
 
 const T_IDS = {
-  ozAuthSignOut: '40000001-0000-4000-8000-000000000001',
-  ozAuth2fa: '40000001-0000-4000-8000-000000000002',
-  ozFeedOffline: '40000001-0000-4000-8000-000000000003',
-  ozUploadMedia: '40000001-0000-4000-8000-000000000004',
-  ozNotifDeepLink: '40000001-0000-4000-8000-000000000005',
-  ozModReportQueue: '40000001-0000-4000-8000-000000000006',
-  ozModStrikeSync: '40000001-0000-4000-8000-000000000007',
-  ozSettingsIpad: '40000001-0000-4000-8000-000000000008',
-  ocareConsent: '40000001-0000-4000-8000-000000000009',
-  ochatCallDrop: '40000001-0000-4000-8000-000000000010',
-  otalkWaveform: '40000001-0000-4000-8000-000000000011',
-  otrackScan: '40000001-0000-4000-8000-000000000012',
+  atlasAuthSignOut: '40000001-0000-4000-8000-000000000001',
+  atlasAuth2fa: '40000001-0000-4000-8000-000000000002',
+  atlasFeedOffline: '40000001-0000-4000-8000-000000000003',
+  atlasUploadMedia: '40000001-0000-4000-8000-000000000004',
+  atlasNotifDeepLink: '40000001-0000-4000-8000-000000000005',
+  atlasModReportQueue: '40000001-0000-4000-8000-000000000006',
+  atlasModStrikeSync: '40000001-0000-4000-8000-000000000007',
+  atlasSettingsTablet: '40000001-0000-4000-8000-000000000008',
+  pulseConsent: '40000001-0000-4000-8000-000000000009',
+  beaconCallDrop: '40000001-0000-4000-8000-000000000010',
+  echoWaveform: '40000001-0000-4000-8000-000000000011',
+  relayScan: '40000001-0000-4000-8000-000000000012',
 };
 
 let extraNoteCounter = 1;
@@ -396,74 +390,74 @@ ${body.trim()}
 
 const testCaseRows = [
   {
-    id: T_IDS.ozAuthSignOut, file: "notes/OC Global Technology/Records/Test Cases/TC-001 Account clears on sign-out.md",
-    title: 'Account info clears immediately after sign-out', testId: 'TC-001', project: O.testProjOzone,
+    id: T_IDS.atlasAuthSignOut, file: 'notes/Demo Workspace/Records/Test Cases/TC-001 Account clears on sign-out.md',
+    title: 'Account info clears immediately after sign-out', testId: 'TC-001', project: O.testProjAtlas,
     module: O.testModUi, feature: O.testFeatAuth, platform: O.testPlatWeb, status: O.testInProgress, priority: O.testHigh,
-    by: 'Adam', actual: 'Cached header flashes old handle for 1s before clear.', date: '2026-11-24', version: 'v1.1.1',
+    by: 'Alex', actual: 'Cached header flashes old handle for 1s before clear.', date: '2026-11-24', version: 'v1.1.1',
   },
   {
-    id: T_IDS.ozAuth2fa, file: "notes/OC Global Technology/Records/Test Cases/TC-002 Recovery rotation invalidates old codes.md",
-    title: 'Recovery code rotation invalidates prior codes', testId: 'TC-002', project: O.testProjOzone,
+    id: T_IDS.atlasAuth2fa, file: 'notes/Demo Workspace/Records/Test Cases/TC-002 Recovery rotation invalidates old codes.md',
+    title: 'Recovery code rotation invalidates prior codes', testId: 'TC-002', project: O.testProjAtlas,
     module: O.testModApi, feature: O.testFeatAuth, platform: O.testPlatWeb, status: O.testDone, priority: O.testHigh,
-    by: 'Hafiz', actual: 'Superseded codes return HTTP 401.', date: '2026-11-25', version: 'v1.1.1',
+    by: 'Maya', actual: 'Superseded codes return HTTP 401.', date: '2026-11-25', version: 'v1.1.1',
   },
   {
-    id: T_IDS.ozFeedOffline, file: "notes/OC Global Technology/Records/Test Cases/TC-003 Offline cache retains timeline.md",
-    title: 'Offline cache retains last feed without crash', testId: 'TC-003', project: O.testProjOzone,
+    id: T_IDS.atlasFeedOffline, file: 'notes/Demo Workspace/Records/Test Cases/TC-003 Offline cache retains timeline.md',
+    title: 'Offline cache retains last feed without crash', testId: 'TC-003', project: O.testProjAtlas,
     module: O.testModData, feature: O.testFeatFeed, platform: O.testPlatAndroid, status: O.testDone, priority: O.testLow,
-    by: 'Adam', actual: 'Read-only cached feed displays offline banner.', date: '2026-11-20', version: 'v1.1.1',
+    by: 'Alex', actual: 'Read-only cached feed displays offline banner.', date: '2026-11-20', version: 'v1.1.1',
   },
   {
-    id: T_IDS.ozUploadMedia, file: "notes/OC Global Technology/Records/Test Cases/TC-004 Upload validation and size bounds.md",
-    title: 'Upload validates max payload size and alignment', testId: 'TC-004', project: O.testProjOzone,
+    id: T_IDS.atlasUploadMedia, file: 'notes/Demo Workspace/Records/Test Cases/TC-004 Upload validation and size bounds.md',
+    title: 'Upload validates max payload size and alignment', testId: 'TC-004', project: O.testProjAtlas,
     module: O.testModUi, feature: O.testFeatUpload, platform: O.testPlatWeb, status: O.testNotStarted, priority: O.testMed,
     by: 'QA Lead', actual: 'Pending v1.1.1 regression.', date: '2026-11-28', version: 'v1.1.1',
   },
   {
-    id: T_IDS.ozNotifDeepLink, file: "notes/OC Global Technology/Records/Test Cases/TC-005 Android back exits deep link.md",
-    title: 'Notification deep link Back action leaves cleanly', testId: 'TC-005', project: O.testProjOzone,
+    id: T_IDS.atlasNotifDeepLink, file: 'notes/Demo Workspace/Records/Test Cases/TC-005 Android back exits deep link.md',
+    title: 'Notification deep link Back action leaves cleanly', testId: 'TC-005', project: O.testProjAtlas,
     module: O.testModUi, feature: O.testFeatNotif, platform: O.testPlatAndroid, status: O.testInProgress, priority: O.testHigh,
-    by: 'Hafiz', actual: 'Back button reopens deep link instead of returning to feed.', date: '2026-11-25', version: 'v1.1.1',
+    by: 'Maya', actual: 'Back button reopens deep link instead of returning to feed.', date: '2026-11-25', version: 'v1.1.1',
   },
   {
-    id: T_IDS.ozModReportQueue, file: "notes/OC Global Technology/Records/Test Cases/TC-006 User report enters operator queue.md",
-    title: 'User-raised report reappears in operator moderation queue', testId: 'TC-006', project: O.testProjOzone,
+    id: T_IDS.atlasModReportQueue, file: 'notes/Demo Workspace/Records/Test Cases/TC-006 User report enters operator queue.md',
+    title: 'User-raised report reappears in operator moderation queue', testId: 'TC-006', project: O.testProjAtlas,
     module: O.testModData, feature: O.testFeatMod, platform: O.testPlatAdmin, status: O.testInProgress, priority: O.testHigh,
-    by: 'Adam', actual: 'Row appears on admin.ozone.test but reporter handle is null.', date: '2026-11-25', version: 'v1.1.1',
+    by: 'Alex', actual: 'Row appears on admin.atlas.test but reporter handle is null.', date: '2026-11-25', version: 'v1.1.1',
   },
   {
-    id: T_IDS.ozModStrikeSync, file: "notes/OC Global Technology/Records/Test Cases/TC-007 Operator strike updates user settings.md",
-    title: 'Operator strike status propagates to user settings', testId: 'TC-007', project: O.testProjOzone,
+    id: T_IDS.atlasModStrikeSync, file: 'notes/Demo Workspace/Records/Test Cases/TC-007 Operator strike updates user settings.md',
+    title: 'Operator strike status propagates to user settings', testId: 'TC-007', project: O.testProjAtlas,
     module: O.testModData, feature: O.testFeatMod, platform: O.testPlatAdmin, status: O.testDone, priority: O.testHigh,
-    by: 'Hafiz', actual: 'Strike badge syncs immediately on user refresh.', date: '2026-11-26', version: 'v1.1.1',
+    by: 'Maya', actual: 'Strike badge syncs immediately on user refresh.', date: '2026-11-26', version: 'v1.1.1',
   },
   {
-    id: T_IDS.ozSettingsIpad, file: "notes/OC Global Technology/Records/Test Cases/TC-008 iPad landscape menu bounds.md",
-    title: 'iPad landscape settings overflow stays inside viewport', testId: 'TC-008', project: O.testProjOzone,
+    id: T_IDS.atlasSettingsTablet, file: 'notes/Demo Workspace/Records/Test Cases/TC-008 Tablet landscape menu bounds.md',
+    title: 'Tablet landscape settings overflow stays inside viewport', testId: 'TC-008', project: O.testProjAtlas,
     module: O.testModUi, feature: O.testFeatSettings, platform: O.testPlatIos, status: O.testNotStarted, priority: O.testLow,
-    by: 'Adam', actual: 'Scheduled for iPad retest.', date: '2026-11-29', version: 'v1.1.1',
+    by: 'Alex', actual: 'Scheduled for tablet retest.', date: '2026-11-29', version: 'v1.1.1',
   },
   {
-    id: T_IDS.ocareConsent, file: "notes/OC Global Technology/Records/Test Cases/TC-009 OCare patient intake consent sync.md",
-    title: "O'Care patient intake consent persists across clinic handoff", testId: 'TC-009', project: O.testProjOcare,
+    id: T_IDS.pulseConsent, file: 'notes/Demo Workspace/Records/Test Cases/TC-009 Pulse intake consent sync.md',
+    title: 'Pulse Portal intake consent persists across session handoff', testId: 'TC-009', project: O.testProjPulse,
     module: O.testModData, feature: O.testFeatSettings, platform: O.testPlatWeb, status: O.testInProgress, priority: O.testHigh,
-    by: 'QA Lead', actual: 'Consent timestamp lags on secondary practitioner tab.', date: '2026-11-24', version: 'v2.4.0',
+    by: 'QA Lead', actual: 'Consent timestamp lags on secondary reviewer tab.', date: '2026-11-24', version: 'v2.4.0',
   },
   {
-    id: T_IDS.ochatCallDrop, file: "notes/OC Global Technology/Records/Test Cases/TC-010 OChat mobile reconnect on WiFi drop.md",
-    title: "O'Chat mobile room reconnects cleanly on network switch", testId: 'TC-010', project: O.testProjOchat,
+    id: T_IDS.beaconCallDrop, file: 'notes/Demo Workspace/Records/Test Cases/TC-010 Beacon mobile reconnect on WiFi drop.md',
+    title: 'Beacon Chat mobile room reconnects cleanly on network switch', testId: 'TC-010', project: O.testProjBeacon,
     module: O.testModUi, feature: O.testFeatNotif, platform: O.testPlatIos, status: O.testDone, priority: O.testHigh,
-    by: 'Hafiz', actual: 'Socket recovers within 1.8s without duplicate messages.', date: '2026-11-23', version: 'v1.9.2',
+    by: 'Maya', actual: 'Socket recovers within 1.8s without duplicate messages.', date: '2026-11-23', version: 'v1.9.2',
   },
   {
-    id: T_IDS.otalkWaveform, file: "notes/OC Global Technology/Records/Test Cases/TC-011 OTalk voice waveform scrub.md",
-    title: 'OTalk voice note waveform scrub stays synced', testId: 'TC-011', project: O.testProjOtalk,
+    id: T_IDS.echoWaveform, file: 'notes/Demo Workspace/Records/Test Cases/TC-011 Echo voice waveform scrub.md',
+    title: 'Echo Audio voice note waveform scrub stays synced', testId: 'TC-011', project: O.testProjEcho,
     module: O.testModUi, feature: O.testFeatFeed, platform: O.testPlatAndroid, status: O.testDone, priority: O.testMed,
-    by: 'Adam', actual: 'Audio cursor tracks drag handle cleanly.', date: '2026-11-22', version: 'v1.3.0',
+    by: 'Alex', actual: 'Audio cursor tracks drag handle cleanly.', date: '2026-11-22', version: 'v1.3.0',
   },
   {
-    id: T_IDS.otrackScan, file: "notes/OC Global Technology/Records/Test Cases/TC-012 OTrack barcode checkin flow.md",
-    title: "O'Track check-in validates scanned badge ID", testId: 'TC-012', project: O.testProjOtrack,
+    id: T_IDS.relayScan, file: 'notes/Demo Workspace/Records/Test Cases/TC-012 Relay Desk barcode checkin flow.md',
+    title: 'Relay Desk check-in validates scanned badge ID', testId: 'TC-012', project: O.testProjRelay,
     module: O.testModApi, feature: O.testFeatAuth, platform: O.testPlatAndroid, status: O.testNotStarted, priority: O.testMed,
     by: 'QA Lead', actual: 'Pending proposal prototype.', date: '2026-11-30', version: 'v0.1.0',
   },
@@ -471,81 +465,81 @@ const testCaseRows = [
 
 const bugRows = [
   {
-    file: "notes/OC Global Technology/Records/Bugs/BUG-001 Android Back reopens deep link.md",
+    file: 'notes/Demo Workspace/Records/Bugs/BUG-001 Android Back reopens deep link.md',
     title: 'Android Back reopens notification deep link instead of exiting', bugId: 'BUG-001',
-    severity: O.bugHigh, status: O.bugInProgress, project: O.bugProjOzone, feature: O.bugFeatNotif,
-    version: 'v1.1.1', reported: '2026-11-25', owner: 'Mobile Dev', testCase: T_IDS.ozNotifDeepLink,
+    severity: O.bugHigh, status: O.bugInProgress, project: O.bugProjAtlas, feature: O.bugFeatNotif,
+    version: 'v1.1.1', reported: '2026-11-25', owner: 'Mobile Dev', testCase: T_IDS.atlasNotifDeepLink,
   },
   {
-    file: "notes/OC Global Technology/Records/Bugs/BUG-002 Operator queue drops reporter handle.md",
+    file: 'notes/Demo Workspace/Records/Bugs/BUG-002 Operator queue drops reporter handle.md',
     title: 'Operator moderation queue drops reporter handle on flagged comment', bugId: 'BUG-002',
-    severity: O.bugHigh, status: O.bugNotStarted, project: O.bugProjOzone, feature: O.bugFeatMod,
-    version: 'v1.1.1', reported: '2026-11-24', owner: 'Backend Dev', testCase: T_IDS.ozModReportQueue,
+    severity: O.bugHigh, status: O.bugNotStarted, project: O.bugProjAtlas, feature: O.bugFeatMod,
+    version: 'v1.1.1', reported: '2026-11-24', owner: 'Backend Dev', testCase: T_IDS.atlasModReportQueue,
   },
   {
-    file: "notes/OC Global Technology/Records/Bugs/BUG-003 Account handle flashes after sign-out.md",
+    file: 'notes/Demo Workspace/Records/Bugs/BUG-003 Account handle flashes after sign-out.md',
     title: 'Account handle flashes for 1s after sign-out', bugId: 'BUG-003',
-    severity: O.bugMed, status: O.bugToVerify, project: O.bugProjOzone, feature: O.bugFeatAuth,
-    version: 'v1.1.1', reported: '2026-11-24', owner: 'Adam', testCase: T_IDS.ozAuthSignOut,
+    severity: O.bugMed, status: O.bugToVerify, project: O.bugProjAtlas, feature: O.bugFeatAuth,
+    version: 'v1.1.1', reported: '2026-11-24', owner: 'Alex', testCase: T_IDS.atlasAuthSignOut,
   },
   {
-    file: "notes/OC Global Technology/Records/Bugs/BUG-004 iPad overflow menu clips in landscape.md",
-    title: 'iPad overflow menu clips in landscape Settings', bugId: 'BUG-004',
-    severity: O.bugLow, status: O.bugNotStarted, project: O.bugProjOzone, feature: O.bugFeatSettings,
-    version: 'v1.1.1', reported: '2026-11-24', owner: 'Frontend Dev', testCase: T_IDS.ozSettingsIpad,
+    file: 'notes/Demo Workspace/Records/Bugs/BUG-004 Tablet overflow menu clips in landscape.md',
+    title: 'Tablet overflow menu clips in landscape Settings', bugId: 'BUG-004',
+    severity: O.bugLow, status: O.bugNotStarted, project: O.bugProjAtlas, feature: O.bugFeatSettings,
+    version: 'v1.1.1', reported: '2026-11-24', owner: 'Frontend Dev', testCase: T_IDS.atlasSettingsTablet,
   },
   {
-    file: "notes/OC Global Technology/Records/Bugs/BUG-005 OCare consent sync lags on switch.md",
-    title: "O'Care secondary practitioner tab misses live consent update", bugId: 'BUG-005',
-    severity: O.bugHigh, status: O.bugInProgress, project: O.bugProjOcare, feature: O.bugFeatSettings,
-    version: 'v2.4.0', reported: '2026-11-24', owner: 'Web Dev', testCase: T_IDS.ocareConsent,
+    file: 'notes/Demo Workspace/Records/Bugs/BUG-005 Pulse consent sync lags on switch.md',
+    title: 'Pulse Portal secondary reviewer tab misses live consent update', bugId: 'BUG-005',
+    severity: O.bugHigh, status: O.bugInProgress, project: O.bugProjPulse, feature: O.bugFeatSettings,
+    version: 'v2.4.0', reported: '2026-11-24', owner: 'Web Dev', testCase: T_IDS.pulseConsent,
   },
   {
-    file: "notes/OC Global Technology/Records/Bugs/BUG-006 OTalk voice note buffer glitch.md",
-    title: 'OTalk long voice recording clips last 300ms on pause', bugId: 'BUG-006',
-    severity: O.bugMed, status: O.bugDone, project: O.bugProjOtalk, feature: O.bugFeatFeed,
-    version: 'v1.3.0', reported: '2026-11-20', owner: 'Hafiz', testCase: T_IDS.otalkWaveform,
+    file: 'notes/Demo Workspace/Records/Bugs/BUG-006 Echo voice note buffer glitch.md',
+    title: 'Echo Audio long voice recording clips last 300ms on pause', bugId: 'BUG-006',
+    severity: O.bugMed, status: O.bugDone, project: O.bugProjEcho, feature: O.bugFeatFeed,
+    version: 'v1.3.0', reported: '2026-11-20', owner: 'Maya', testCase: T_IDS.echoWaveform,
   },
 ];
 
 const docsRows = [
-  { file: "notes/OC Global Technology/Records/Docs Checklist/DOC-001 Upload button gradient.md", title: 'Upload button gradient matches approved Figma spec', track: O.trackUi, project: O.docsProjOzone, feature: O.docsFeatUpload, status: O.docsNotStarted, owner: 'Adam', version: 'v1.1.1' },
-  { file: "notes/OC Global Technology/Records/Docs Checklist/DOC-002 Tamil sign-out wrapping.md", title: 'Tamil sign-out button wraps without overflow', track: O.trackUi, project: O.docsProjOzone, feature: O.docsFeatAuth, status: O.docsInProgress, owner: 'Adam', version: 'v1.1.1' },
-  { file: "notes/OC Global Technology/Records/Docs Checklist/DOC-003 Strike appeal handbook.md", title: 'Operator handbook covers strike appeal and reversal SLA', track: O.trackManual, project: O.docsProjOzone, feature: O.docsFeatMod, status: O.docsNotStarted, owner: 'QA Lead', version: 'v1.1.1' },
-  { file: "notes/OC Global Technology/Records/Docs Checklist/DOC-004 OCare seed fixture reset.md", title: "O'Care clinic staging anonymization fixture verified", track: O.trackDataPrep, project: O.docsProjOcare, feature: O.docsFeatSettings, status: O.docsDone, owner: 'Hafiz', version: 'v2.4.0' },
-  { file: "notes/OC Global Technology/Records/Docs Checklist/DOC-005 OChat P0 checklist guide.md", title: "O'Chat release sign-off manual published", track: O.trackManual, project: O.docsProjOchat, feature: O.docsFeatNotif, status: O.docsDone, owner: 'QA Lead', version: 'v1.9.2' },
+  { file: 'notes/Demo Workspace/Records/Docs Checklist/DOC-001 Upload button gradient.md', title: 'Upload button gradient matches approved design spec', track: O.trackUi, project: O.docsProjAtlas, feature: O.docsFeatUpload, status: O.docsNotStarted, owner: 'Alex', version: 'v1.1.1' },
+  { file: 'notes/Demo Workspace/Records/Docs Checklist/DOC-002 Localized sign-out wrapping.md', title: 'Localized sign-out button wraps without overflow', track: O.trackUi, project: O.docsProjAtlas, feature: O.docsFeatAuth, status: O.docsInProgress, owner: 'Alex', version: 'v1.1.1' },
+  { file: 'notes/Demo Workspace/Records/Docs Checklist/DOC-003 Moderation appeal handbook.md', title: 'Operator handbook covers appeal and reversal SLA', track: O.trackManual, project: O.docsProjAtlas, feature: O.docsFeatMod, status: O.docsNotStarted, owner: 'QA Lead', version: 'v1.1.1' },
+  { file: 'notes/Demo Workspace/Records/Docs Checklist/DOC-004 Pulse seed fixture reset.md', title: 'Pulse Portal staging anonymization fixture verified', track: O.trackDataPrep, project: O.docsProjPulse, feature: O.docsFeatSettings, status: O.docsDone, owner: 'Maya', version: 'v2.4.0' },
+  { file: 'notes/Demo Workspace/Records/Docs Checklist/DOC-005 Beacon P0 checklist guide.md', title: 'Beacon Chat release sign-off manual published', track: O.trackManual, project: O.docsProjBeacon, feature: O.docsFeatNotif, status: O.docsDone, owner: 'QA Lead', version: 'v1.9.2' },
 ];
 
 const runRows = [
-  { file: "notes/OC Global Technology/Records/Test Runs/RUN-001 OZone v1.1.1 Auth and Mod sweep.md", title: "O'Zone v1.1.1 — Auth & Moderation Sweep", runId: 'RUN-001', project: O.runProjOzone, module: 'Auth, Moderation', date: '2026-11-26', total: 40, passed: 34, failed: 4, blocked: 2 },
-  { file: "notes/OC Global Technology/Records/Test Runs/RUN-002 OCare v2.4.0 clinic handoff run.md", title: "O'Care v2.4.0 — Clinic Handoff Regression", runId: 'RUN-002', project: O.runProjOcare, module: 'Settings, Consent', date: '2026-11-25', total: 25, passed: 22, failed: 2, blocked: 1 },
-  { file: "notes/OC Global Technology/Records/Test Runs/RUN-003 OChat v1.9.2 mobile pass.md", title: "O'Chat v1.9.2 — Mobile Network & Push Pass", runId: 'RUN-003', project: O.runProjOchat, module: 'Notifications, Offline', date: '2026-11-23', total: 54, passed: 52, failed: 1, blocked: 1 },
-  { file: "notes/OC Global Technology/Records/Test Runs/RUN-004 OTalk v1.3.0 audio regression.md", title: 'OTalk v1.3.0 — Voice Waveform Regression', runId: 'RUN-004', project: O.runProjOtalk, module: 'Feed, Audio', date: '2026-11-22', total: 30, passed: 29, failed: 1, blocked: 0 },
+  { file: 'notes/Demo Workspace/Records/Test Runs/RUN-001 Atlas Web v1.1.1 Auth and Mod sweep.md', title: 'Atlas Web v1.1.1 — Auth & Moderation Sweep', runId: 'RUN-001', project: O.runProjAtlas, module: 'Auth, Moderation', date: '2026-11-26', total: 40, passed: 34, failed: 4, blocked: 2 },
+  { file: 'notes/Demo Workspace/Records/Test Runs/RUN-002 Pulse Portal v2.4.0 handoff run.md', title: 'Pulse Portal v2.4.0 — Intake Handoff Regression', runId: 'RUN-002', project: O.runProjPulse, module: 'Settings, Consent', date: '2026-11-25', total: 25, passed: 22, failed: 2, blocked: 1 },
+  { file: 'notes/Demo Workspace/Records/Test Runs/RUN-003 Beacon Chat v1.9.2 mobile pass.md', title: 'Beacon Chat v1.9.2 — Mobile Network & Push Pass', runId: 'RUN-003', project: O.runProjBeacon, module: 'Notifications, Offline', date: '2026-11-23', total: 54, passed: 52, failed: 1, blocked: 1 },
+  { file: 'notes/Demo Workspace/Records/Test Runs/RUN-004 Echo Audio v1.3.0 audio regression.md', title: 'Echo Audio v1.3.0 — Voice Waveform Regression', runId: 'RUN-004', project: O.runProjEcho, module: 'Feed, Audio', date: '2026-11-22', total: 30, passed: 29, failed: 1, blocked: 0 },
 ];
 
-const homeBody = `# OC Global Technology — Engineering & QA Hub
+const homeBody = `# Demo Workspace — Engineering & QA Hub
 
-Central intranet replacing scattered Notion copies with one shared relational workspace. Every project hub embeds the **4 shared databases** using inline \`filter:\` overrides instead of duplicate view files.
+Sample local-first Markdown workspace showcasing **wiki links**, **tasks**, **Mermaid diagrams**, and **4 shared databases** embedded across project hubs via inline \`filter:\` overrides.
 
 ## Workspace Map
 
 - [[QA Reporting Guide]] — ID, status, and required-field hygiene rules
 - [[agent-conventions]] — 12 engineering rules for AI coding work
-- [[Ozone Video Competition Proposal]] — active campaign & media brief
+- [[Launch Media Brief]] — sample campaign & review brief
 
 ### Active Project Hubs
-- [[Staging — Full Manual Test Checklist|O'Zone Staging Hub]] — web & admin staging verification (\`v1.1.1\`)
-- [[O'Care Release Index|O'Care]] — release index & clinic staging tracks (\`v2.4.0\`)
-- [[O'Chat Mobile QA Checklist|O'Chat]] — mobile P0/P1 smoke checklist (\`v1.9.2\`)
-- [[OTalk QA Report|OTalk]] — analytical defect report & audio pass (\`v1.3.0\`)
-- [[OC Global Tech QA Portal|OC Global Tech]] — org-wide shared DB overview
-- [[O'Track Proposal|O'Track]] — multi-page architecture & spec tree
+- [[Staging — Full Manual Test Checklist|Atlas Web Staging Hub]] — web & admin staging verification (\`v1.1.1\`)
+- [[Pulse Portal Release Index|Pulse Portal]] — release index & intake tracks (\`v2.4.0\`)
+- [[Beacon Chat Mobile QA Checklist|Beacon Chat]] — mobile P0/P1 smoke checklist (\`v1.9.2\`)
+- [[Echo Audio QA Report|Echo Audio]] — analytical defect report & audio pass (\`v1.3.0\`)
+- [[Shared Core QA Portal|Shared Core]] — org-wide shared DB overview
+- [[Relay Desk Proposal|Relay Desk]] — multi-page architecture & spec tree
 
 <details>
-<summary>Internship Details & Security Policy</summary>
+<summary>Workspace Conventions & Security Policy</summary>
 
 - Weekly report cadence: log every tested build in **Test Run Log** (\`RUN-XXX\`).
-- Security hygiene: Wi-Fi passwords, staging OTP recovery codes, and demo credentials live exclusively in the team password vault — never inside notes.
+- Security hygiene: staging OTP recovery codes and test credentials live exclusively in your password manager — never inside Markdown notes.
 
 </details>
 
@@ -566,13 +560,13 @@ height: 360
 \`\`\`
 `;
 
-const ozonePortalBody = `# Staging — Full Manual Test Checklist (O'Zone)
+const atlasPortalBody = `# Staging — Full Manual Test Checklist (Atlas Web)
 
-**Project:** OC Global Technology / O'Zone  
-**Release under test:** \`v1.1.1\` · **Last updated:** \`2026-11-30\` · **Surfaces:** \`ozone.test\` & \`admin.ozone.test\`
+**Project:** Demo Workspace / Atlas Web  
+**Release under test:** \`v1.1.1\` · **Last updated:** \`2026-11-30\` · **Surfaces:** \`atlas.test\` & \`admin.atlas.test\`
 
 > [!NOTE]
-> Cross-domain rule: Any user-raised report on \`ozone.test\` must reappear in the operator queue on \`admin.ozone.test\`. Any operator strike issued on \`admin.ozone.test\` must immediately reflect in user settings on \`ozone.test\`.
+> Cross-domain rule: Any user-raised report on \`atlas.test\` must reappear in the operator queue on \`admin.atlas.test\`. Any operator strike issued on \`admin.atlas.test\` must immediately reflect in user settings on \`atlas.test\`.
 
 ## Part Index & Playbooks
 
@@ -587,87 +581,87 @@ Tester credentials and recovery codes stay in the password manager. Never paste 
 
 </details>
 
-## 1. Documentation & UI Checklist (O'Zone)
+## 1. Documentation & UI Checklist (Atlas Web)
 
 \`\`\`nodus-view
 database: ${D.docs}
 view: ${V.docsMaster}
 height: 220
-filter: Project Tag = O'Zone
+filter: Project Tag = Atlas Web
 \`\`\`
 
-## 2. Bug Tracker (O'Zone — linked to Test Case IDs)
+## 2. Bug Tracker (Atlas Web — linked to Test Case IDs)
 
 \`\`\`nodus-view
 database: ${D.bugs}
 view: ${V.bugsMaster}
 height: 260
-filter: Project Tag = O'Zone
+filter: Project Tag = Atlas Web
 \`\`\`
 
-## 3. Test Case Repository (O'Zone)
+## 3. Test Case Repository (Atlas Web)
 
 \`\`\`nodus-view
 database: ${D.tests}
 view: ${V.testsMaster}
 height: 340
-filter: Project Tag = O'Zone
+filter: Project Tag = Atlas Web
 \`\`\`
 
-### O'Zone Execution Board (Kanban)
+### Atlas Web Execution Board (Kanban)
 
 \`\`\`nodus-view
 database: ${D.tests}
 view: ${V.testsBoard}
 height: 360
-filter: Project Tag = O'Zone
+filter: Project Tag = Atlas Web
 \`\`\`
 
-### O'Zone Run History
+### Atlas Web Run History
 
 \`\`\`nodus-view
 database: ${D.runs}
 view: ${V.runsMaster}
 height: 200
-filter: Project Tag = O'Zone
+filter: Project Tag = Atlas Web
 \`\`\`
 `;
 
-const ocareBody = `# O'Care — Release Index & QA Hub
+const pulsePortalBody = `# Pulse Portal — Release Index & QA Hub
 
-**Current Staging Release:** \`v2.4.0\` · **Environment:** \`staging.ocare.test\`
+**Current Staging Release:** \`v2.4.0\` · **Environment:** \`staging.pulse.test\`
 
 > [!NOTE]
-> Demo clinic test logins live in **1Password -> O'Care Staging**. Never paste practitioner passwords in page notes.
+> Demo staging logins live in your team password manager. Never paste account passwords in Markdown notes.
 
 ## Release Track
 
 | Version | Focus | Status | Notes |
 | --- | --- | --- | --- |
-| \`v2.4.0\` | Clinic intake & live consent sync | Active QA | Tracked in shared DBs below |
-| \`v2.3.1\` | Prescription export PDF layout | Released | Verified cleanly |
-| \`v2.3.0\` | Practitioner shift scheduler | Released | Closed |
+| \`v2.4.0\` | Intake flow & live consent sync | Active QA | Tracked in shared DBs below |
+| \`v2.3.1\` | Summary export PDF layout | Released | Verified cleanly |
+| \`v2.3.0\` | Reviewer shift scheduler | Released | Closed |
 
-## O'Care Test Cases
+## Pulse Portal Test Cases
 
 \`\`\`nodus-view
 database: ${D.tests}
 view: ${V.testsMaster}
 height: 240
-filter: Project Tag = O'Care
+filter: Project Tag = Pulse Portal
 \`\`\`
 
-## O'Care Bugs
+## Pulse Portal Bugs
 
 \`\`\`nodus-view
 database: ${D.bugs}
 view: ${V.bugsMaster}
 height: 220
-filter: Project Tag = O'Care
+filter: Project Tag = Pulse Portal
 \`\`\`
 `;
 
-const ochatBody = `# O'Chat — Mobile QA Checklist
+const beaconChatBody = `# Beacon Chat — Mobile QA Checklist
 
 > [!NOTE]
 > Rule: An unticked box means **not tested**, not passed. Block release on any open P0 defect.
@@ -693,24 +687,24 @@ const ochatBody = `# O'Chat — Mobile QA Checklist
 
 </details>
 
-## O'Chat Shared DB Views
+## Beacon Chat Shared DB Views
 
 \`\`\`nodus-view
 database: ${D.tests}
 view: ${V.testsMaster}
 height: 240
-filter: Project Tag = O'Chat
+filter: Project Tag = Beacon Chat
 \`\`\`
 
 \`\`\`nodus-view
 database: ${D.runs}
 view: ${V.runsMaster}
 height: 200
-filter: Project Tag = O'Chat
+filter: Project Tag = Beacon Chat
 \`\`\`
 `;
 
-const otalkBody = `# OTalk — Analytical QA Report (v1.3.0)
+const echoAudioBody = `# Echo Audio — Analytical QA Report (v1.3.0)
 
 **Verdict:** Conditional pass for internal staging; hold voice-pause clip defect if shipping studio recording mode.
 
@@ -722,33 +716,33 @@ const otalkBody = `# OTalk — Analytical QA Report (v1.3.0)
 | Resolved bug | Long pause clips trailing 300ms | \`BUG-006\` | Closed in \`v1.3.0\` |
 | Not tested | Low-battery iOS background audio | Pending device | Schedule next pass |
 
-## OTalk DB Slices
+## Echo Audio DB Slices
 
 \`\`\`nodus-view
 database: ${D.tests}
 view: ${V.testsMaster}
 height: 220
-filter: Project Tag = OTalk
+filter: Project Tag = Echo Audio
 \`\`\`
 
 \`\`\`nodus-view
 database: ${D.bugs}
 view: ${V.bugsMaster}
 height: 220
-filter: Project Tag = OTalk
+filter: Project Tag = Echo Audio
 \`\`\`
 
 \`\`\`nodus-view
 database: ${D.runs}
 view: ${V.runsMaster}
 height: 200
-filter: Project Tag = OTalk
+filter: Project Tag = Echo Audio
 \`\`\`
 `;
 
-const ocgtPortalBody = `# OC Global Tech — Org-Wide Shared Views
+const sharedCorePortalBody = `# Shared Core — Org-Wide Shared Views
 
-Every database below is explicitly labeled and points to master views across all projects (no anonymous bare embeds):
+Every database below is explicitly labeled and points to master views across all demo projects:
 
 ## 1. Test Case Repository (All Projects)
 \`\`\`nodus-view
@@ -779,14 +773,14 @@ height: 240
 \`\`\`
 `;
 
-const otrackProposalBody = `${otrackProposalBaseBody}
+const relayDeskProposalBody = `${relayDeskProposalBaseBody}
 
-## O'Track Test Cases
+## Relay Desk Test Cases
 \`\`\`nodus-view
 database: ${D.tests}
 view: ${V.testsMaster}
 height: 220
-filter: Project Tag = O'Track
+filter: Project Tag = Relay Desk
 \`\`\`
 `;
 
@@ -803,7 +797,7 @@ Back to [[Home]].
 
 const agentConventionsBody = `# Agent Conventions
 
-12 working rules for AI coding agents on OC Global Technology repositories:
+12 working rules for AI coding agents on local-first repositories:
 
 1. Read existing callers and contracts before writing code.
 2. Never duplicate logic; extract shared helpers cleanly.
@@ -819,43 +813,43 @@ const agentConventionsBody = `# Agent Conventions
 12. Verify mobile (390px) and desktop layouts whenever UI layout code changes.
 `;
 
-const competitionBody = `# Ozone Video Competition Proposal
+const launchBriefBody = `# Launch Media Brief
 
-Community video showcase proposal for \`O'Zone\` staging launch:
+Sample community showcase proposal for \`Atlas Web\` release:
 
-- Theme: Local creators sharing 60-second short-form stories.
+- Theme: Creators sharing 60-second Markdown & workflow demos.
 - Moderation check: Every entry flows through [[Cross-Domain Test Playbook|moderation queue QA]] before publishing.
 - Docs & assets tracked in [[Taxonomy & QA Rules]].
 `;
 
-const partIndexBody = `# Part Index — O'Zone Staging
+const partIndexBody = `# Part Index — Atlas Web Staging
 
 | Part | Key Cases | Open Bugs | Surface |
 | --- | --- | --- | --- |
-| **Auth** | \`TC-001\`, \`TC-002\` | \`BUG-003\` (To Verify/Test) | \`ozone.test\` |
-| **Feed** | \`TC-003\` | — | \`ozone.test\` |
-| **Upload** | \`TC-004\` | — | \`ozone.test\` |
-| **Notifications** | \`TC-005\` | \`BUG-001\` (High) | \`ozone.test\` |
+| **Auth** | \`TC-001\`, \`TC-002\` | \`BUG-003\` (To Verify/Test) | \`atlas.test\` |
+| **Feed** | \`TC-003\` | — | \`atlas.test\` |
+| **Upload** | \`TC-004\` | — | \`atlas.test\` |
+| **Notifications** | \`TC-005\` | \`BUG-001\` (High) | \`atlas.test\` |
 | **Moderation** | \`TC-006\`, \`TC-007\` | \`BUG-002\` (High) | Cross-domain |
-| **Settings** | \`TC-008\` | \`BUG-004\` (Low) | \`ozone.test\` |
+| **Settings** | \`TC-008\` | \`BUG-004\` (Low) | \`atlas.test\` |
 
 Back to [[Staging — Full Manual Test Checklist]].
 `;
 
 const playbookBody = `# Cross-Domain Test Playbook
 
-- [ ] Verify \`BUG-003\` sign-out handle reset on \`ozone.test\` [scheduled:2026-11-30]
-- [ ] Re-run \`TC-006\` user report -> operator queue on \`admin.ozone.test\` [scheduled:2026-12-01]
+- [ ] Verify \`BUG-003\` sign-out handle reset on \`atlas.test\` [scheduled:2026-11-30]
+- [ ] Re-run \`TC-006\` user report -> operator queue on \`admin.atlas.test\` [scheduled:2026-12-01]
 - [ ] Confirm \`BUG-001\` Android deep-link Back stack fix [scheduled:2026-12-01]
 - [x] Verify \`TC-007\` operator strike propagation back to user settings [scheduled:2026-11-26]
-- [ ] Retest \`TC-008\` iPad landscape viewport check [scheduled:2026-12-02]
+- [ ] Retest \`TC-008\` tablet landscape viewport check [scheduled:2026-12-02]
 
 See [[Staging — Full Manual Test Checklist]] and [[Taxonomy & QA Rules]].
 `;
 
 const rulesBody = `# Taxonomy & QA Rules
 
-1. **Shared Project & Feature Vocabulary:** All 4 databases share \`O'Zone\`, \`O'Care\`, \`O'Chat\`, \`OTalk\`, \`OC Global Tech\`, \`O'Track\` and features \`Auth\`, \`Feed\`, \`Upload\`, \`Notifications\`, \`Moderation\`, \`Settings\`.
+1. **Shared Project & Feature Vocabulary:** All 4 databases share \`Atlas Web\`, \`Pulse Portal\`, \`Beacon Chat\`, \`Echo Audio\`, \`Shared Core\`, \`Relay Desk\` and features \`Auth\`, \`Feed\`, \`Upload\`, \`Notifications\`, \`Moderation\`, \`Settings\`.
 2. **Bug ↔ Test Join:** Link every bug via \`Test Case\` relation so **Bug Count** rolls up automatically on **Test Case Repository**.
 3. **Reference Attachments:**
    - [Project Brief PDF](../../../../attachments/8cf9a347-508a-4b14-8545-7648840cd77c-demo-project-brief.pdf)
@@ -863,22 +857,22 @@ const rulesBody = `# Taxonomy & QA Rules
 `;
 
 const noteFiles = [
-  ['notes/OC Global Technology/Home.md', makeNote({ title: 'Home', tags: ['intranet', 'hub'], body: homeBody })],
-  ['notes/OC Global Technology/QA Reporting Guide.md', makeNote({ title: 'QA Reporting Guide', tags: ['qa', 'guide'], body: qaGuideBody })],
-  ['notes/OC Global Technology/agent-conventions.md', makeNote({ title: 'agent-conventions', tags: ['engineering', 'conventions'], body: agentConventionsBody })],
-  ['notes/OC Global Technology/Ozone Video Competition Proposal.md', makeNote({ title: 'Ozone Video Competition Proposal', tags: ['proposal', 'ozone'], body: competitionBody })],
-  ["notes/OC Global Technology/Projects/O'Zone/Staging — Full Manual Test Checklist.md", makeNote({ title: 'Staging — Full Manual Test Checklist', tags: ['ozone', 'staging', 'qa'], body: ozonePortalBody })],
-  ["notes/OC Global Technology/Projects/O'Zone/Part Index.md", makeNote({ title: 'Part Index', tags: ['ozone', 'qa'], body: partIndexBody })],
-  ["notes/OC Global Technology/Projects/O'Zone/Cross-Domain Test Playbook.md", makeNote({ title: 'Cross-Domain Test Playbook', tags: ['ozone', 'playbook'], body: playbookBody })],
-  ["notes/OC Global Technology/Projects/O'Zone/Taxonomy & QA Rules.md", makeNote({ title: 'Taxonomy & QA Rules', tags: ['ozone', 'taxonomy'], body: rulesBody })],
-  ["notes/OC Global Technology/Projects/O'Care/O'Care Release Index.md", makeNote({ title: "O'Care Release Index", tags: ['ocare', 'release'], body: ocareBody })],
-  ["notes/OC Global Technology/Projects/O'Chat/O'Chat Mobile QA Checklist.md", makeNote({ title: "O'Chat Mobile QA Checklist", tags: ['ochat', 'mobile', 'qa'], body: ochatBody })],
-  ['notes/OC Global Technology/Projects/OTalk/OTalk QA Report.md', makeNote({ title: 'OTalk QA Report', tags: ['otalk', 'qa', 'report'], body: otalkBody })],
-  ['notes/OC Global Technology/Projects/OC Global Tech/OC Global Tech QA Portal.md', makeNote({ title: 'OC Global Tech QA Portal', tags: ['ocgt', 'qa'], body: ocgtPortalBody })],
-  ["notes/OC Global Technology/Projects/O'Track/O'Track Proposal.md", makeNote({ title: "O'Track Proposal", tags: ['otrack', 'spec'], body: otrackProposalBody })],
-  ...otrackSubpages.map((sub) => [
+  ['notes/Demo Workspace/Home.md', makeNote({ title: 'Home', tags: ['intranet', 'hub'], body: homeBody })],
+  ['notes/Demo Workspace/QA Reporting Guide.md', makeNote({ title: 'QA Reporting Guide', tags: ['qa', 'guide'], body: qaGuideBody })],
+  ['notes/Demo Workspace/agent-conventions.md', makeNote({ title: 'agent-conventions', tags: ['engineering', 'conventions'], body: agentConventionsBody })],
+  ['notes/Demo Workspace/Launch Media Brief.md', makeNote({ title: 'Launch Media Brief', tags: ['proposal', 'atlas'], body: launchBriefBody })],
+  ['notes/Demo Workspace/Projects/Atlas Web/Staging — Full Manual Test Checklist.md', makeNote({ title: 'Staging — Full Manual Test Checklist', tags: ['atlas', 'staging', 'qa'], body: atlasPortalBody })],
+  ['notes/Demo Workspace/Projects/Atlas Web/Part Index.md', makeNote({ title: 'Part Index', tags: ['atlas', 'qa'], body: partIndexBody })],
+  ['notes/Demo Workspace/Projects/Atlas Web/Cross-Domain Test Playbook.md', makeNote({ title: 'Cross-Domain Test Playbook', tags: ['atlas', 'playbook'], body: playbookBody })],
+  ['notes/Demo Workspace/Projects/Atlas Web/Taxonomy & QA Rules.md', makeNote({ title: 'Taxonomy & QA Rules', tags: ['atlas', 'taxonomy'], body: rulesBody })],
+  ['notes/Demo Workspace/Projects/Pulse Portal/Pulse Portal Release Index.md', makeNote({ title: 'Pulse Portal Release Index', tags: ['pulse', 'release'], body: pulsePortalBody })],
+  ['notes/Demo Workspace/Projects/Beacon Chat/Beacon Chat Mobile QA Checklist.md', makeNote({ title: 'Beacon Chat Mobile QA Checklist', tags: ['beacon', 'mobile', 'qa'], body: beaconChatBody })],
+  ['notes/Demo Workspace/Projects/Echo Audio/Echo Audio QA Report.md', makeNote({ title: 'Echo Audio QA Report', tags: ['echo', 'qa', 'report'], body: echoAudioBody })],
+  ['notes/Demo Workspace/Projects/Shared Core/Shared Core QA Portal.md', makeNote({ title: 'Shared Core QA Portal', tags: ['shared-core', 'qa'], body: sharedCorePortalBody })],
+  ['notes/Demo Workspace/Projects/Relay Desk/Relay Desk Proposal.md', makeNote({ title: 'Relay Desk Proposal', tags: ['relay-desk', 'spec'], body: relayDeskProposalBody })],
+  ...relayDeskSubpages.map((sub) => [
     sub.path,
-    makeNote({ title: sub.title, tags: ['otrack', 'spec'], body: sub.body }),
+    makeNote({ title: sub.title, tags: ['relay-desk', 'spec'], body: sub.body }),
   ]),
   ...testCaseRows.map((row) => [
     row.file,
@@ -965,28 +959,12 @@ const noteFiles = [
   ]),
 ];
 
-const targetOtrackAssetsDir = join(target, 'notes', 'OC Global Technology', 'Projects', "O'Track", 'assets');
-let stagedAssetsDir = null;
-try {
-  await access(repoOtrackAssetsDir);
-  stagedAssetsDir = await mkdtemp(join(tmpdir(), 'nodus-otrack-assets-'));
-  await cp(repoOtrackAssetsDir, stagedAssetsDir, { recursive: true });
-} catch {
-  // No existing O'Track assets directory to preserve.
-}
-
 if (force) {
   await rm(join(target, 'notes', 'Demo Workspace'), { recursive: true, force: true });
   await rm(join(target, 'notes', "O'Zone"), { recursive: true, force: true });
   await rm(join(target, 'notes', 'OC Global Technology'), { recursive: true, force: true });
   await rm(join(target, 'databases'), { recursive: true, force: true });
   await rm(join(target, 'database-views'), { recursive: true, force: true });
-}
-
-if (stagedAssetsDir !== null) {
-  await mkdir(targetOtrackAssetsDir, { recursive: true });
-  await cp(stagedAssetsDir, targetOtrackAssetsDir, { recursive: true });
-  await rm(stagedAssetsDir, { recursive: true, force: true });
 }
 
 await mkdir(join(target, 'databases'), { recursive: true });
@@ -1003,6 +981,6 @@ for (const [relativePath, content] of noteFiles) {
   await writeFile(absolute, content);
 }
 
-console.log(`Seeded OC Global Technology QA workspace at ${target}`);
-console.log(`  home: notes/OC Global Technology/Home.md`);
+console.log(`Seeded Demo Workspace vault at ${target}`);
+console.log(`  home: notes/Demo Workspace/Home.md`);
 console.log(`  databases: ${databases.length}, master views: ${views.length}, notes: ${noteFiles.length}`);

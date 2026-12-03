@@ -5,7 +5,7 @@ import { projectRelations } from '../src/database/relations.js';
 import { FileSystemVault } from '../src/storage/fs/vault.js';
 
 describe('repo demo vault', () => {
-  it('loads the OC Global Technology hub, 4 shared databases, master views, autoIds, relations, rollups, and formulas cleanly', async () => {
+  it('loads the Demo Workspace hub, 4 shared databases, master views, autoIds, relations, rollups, and formulas cleanly', async () => {
     const vault = await FileSystemVault.open(resolve('vault'));
     try {
       const health = await vault.checkHealth();
