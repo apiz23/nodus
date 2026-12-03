@@ -9,6 +9,7 @@ import {
   Cloud,
   Database,
   Compass,
+  FileCode2,
   FileText,
   FolderKanban,
   FolderOpen,
@@ -25,7 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ByobLocalChange } from '../../src/storage/index.js';
-import type { UiFolderImpact, UiNoteSummary, UiSearchResult, UiVaultStatus } from '../../src/ui-server/dto';
+import type { UiFolderImpact, UiHtmlDocument, UiNoteSummary, UiSearchResult, UiVaultStatus } from '../../src/ui-server/dto';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -49,24 +50,36 @@ import type { NoteFilter, NoteFilterLogic } from '../../src/search/note-filters.
 import type { FolderNavigationCommand } from './breadcrumbNavigation';
 import { PageTree } from './PageTree';
 import { detectPlatform, shortcutById, shortcutLabel } from './shortcuts';
-import type { View } from './types';
+import type { View, WorkspaceDocument } from './types';
 import { extractProjectNames } from './projects';
 export { extractProjectNames };
 import type { SidebarSectionId } from './workspacePreferences';
 import { api } from './api';
-import type { UiAttachment } from '../../src/ui-server/dto';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
 
-function WorkspaceDocuments({ onOpenDocument }: { onOpenDocument: (document: UiAttachment) => void }) {
+function WorkspaceDocuments({ onOpenDocument }: { onOpenDocument: (document: WorkspaceDocument) => void }) {
   const [open, setOpen] = useState(false);
-  const [documents, setDocuments] = useState<UiAttachment[] | null>(null);
+  const [documents, setDocuments] = useState<WorkspaceDocument[] | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     let active = true;
-    void api.attachments().then(({ attachments }) => {
-      if (active) setDocuments(attachments.filter(({ name }) => /\.(pdf|docx)$/i.test(name)));
+    void Promise.all([
+      api.attachments(),
+      typeof api.htmlDocuments === 'function' ? api.htmlDocuments() : Promise.resolve({ documents: [] }),
+    ]).then(([{ attachments }, { documents: htmlDocuments }]) => {
+      if (!active) return;
+      const attachmentDocs: WorkspaceDocument[] = attachments
+        .filter(({ name }) => /\.(pdf|docx)$/i.test(name))
+        .map((attachment) => ({ id: attachment.id, path: attachment.path, name: attachment.name, kind: 'attachment' }));
+      const htmlDocs: WorkspaceDocument[] = htmlDocuments.map((doc) => ({
+        id: doc.id,
+        path: doc.path,
+        name: doc.name,
+        kind: 'html',
+      }));
+      setDocuments([...htmlDocs, ...attachmentDocs].sort((left, right) => left.name.localeCompare(right.name)));
     }).catch(() => { if (active) setFailed(true); });
     return () => { active = false; };
   }, [open]);
@@ -84,9 +97,9 @@ function WorkspaceDocuments({ onOpenDocument }: { onOpenDocument: (document: UiA
     <CollapsibleContent className="pl-3">
       {failed ? <p role="alert" className="px-2 text-sm text-muted-foreground">Could not load documents. Reopen Documents to retry.</p> :
         documents === null ? <p role="status" className="px-2 text-sm text-muted-foreground">Loading documents…</p> :
-        documents.length === 0 ? <p className="px-2 text-sm text-muted-foreground">No PDF or Word files in this vault.</p> :
-        documents.map((document) => <Button key={document.id} type="button" variant="ghost" size="sm" className="w-full justify-start" onClick={() => onOpenDocument(document)}>
-            <FileText data-icon="inline-start" />
+        documents.length === 0 ? <p className="px-2 text-sm text-muted-foreground">No PDF, Word, or HTML files in this vault.</p> :
+        documents.map((document) => <Button key={document.id ?? document.path} type="button" variant="ghost" size="sm" className="w-full justify-start" title={document.path} onClick={() => onOpenDocument(document)}>
+            {document.kind === 'html' ? <FileCode2 data-icon="inline-start" /> : <FileText data-icon="inline-start" />}
             <span className="truncate">{document.name}</span>
         </Button>)}
     </CollapsibleContent>
@@ -94,7 +107,9 @@ function WorkspaceDocuments({ onOpenDocument }: { onOpenDocument: (document: UiA
 }
 
 interface SidebarProps {
-  onOpenDocument?: (document: UiAttachment) => void;
+  onOpenDocument?: (document: WorkspaceDocument) => void;
+  htmlDocuments?: readonly UiHtmlDocument[];
+  selectedDocumentPath?: string | null;
   view: View;
   onView: (view: View) => void;
   query: string;
@@ -215,6 +230,8 @@ export function Sidebar({
   onOpenGuide,
   switchingVault,
   onOpenDocument,
+  htmlDocuments = [],
+  selectedDocumentPath = null,
   navigationLocked,
   filters = [],
   filterLogic = 'and',
@@ -658,6 +675,9 @@ export function Sidebar({
         {compact ? null : (
           <PageTree
             notes={notes}
+            htmlDocuments={htmlDocuments}
+            selectedDocumentPath={selectedDocumentPath}
+            onOpenDocument={onOpenDocument ? (document) => { onOpenDocument(document); onClose(); } : undefined}
             folders={folders}
             folderError={folderError}
             treeInventoryPending={treeInventoryPending}
@@ -690,7 +710,7 @@ export function Sidebar({
           />
         )}
 
-        {!compact && status && onOpenDocument && <WorkspaceDocuments key={status.vault.path} onOpenDocument={onOpenDocument} />}
+        {!compact && status && onOpenDocument && <WorkspaceDocuments key={status.vault.path} onOpenDocument={(document) => { onOpenDocument(document); onClose(); }} />}
 
         <div className={cn('mt-auto w-full border-t border-sidebar-border px-1 pt-2.5', compact && 'md:flex md:flex-col md:items-center md:px-0')}>
           <Button

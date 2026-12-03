@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 import type {
   UiDatabase,
   UiFolderImpact,
+  UiHtmlDocument,
   UiNote,
   UiNoteSummary,
   UiVaultStatus,
@@ -53,7 +54,7 @@ import { useNoteSearch } from './useNoteSearch';
 import { scheduleAutosave, shouldPauseAutosave } from './scheduleAutosave';
 import { saveResultDisposition } from './saveResultDisposition';
 import { IndexedDbDraftJournal, type DraftRecoveryEntry, type DraftJournal } from './draftRecoveryJournal';
-import type { SaveState, View } from './types';
+import type { SaveState, View, WorkspaceDocument } from './types';
 import {
   detectPlatform,
   isTextEntryDescriptor,
@@ -110,7 +111,8 @@ function messageOf(error: unknown): string {
 }
 
 export default function App() {
-  const [workspaceDocument, setWorkspaceDocument] = useState<{ path: string; name: string } | null>(null);
+  const [workspaceDocument, setWorkspaceDocument] = useState<WorkspaceDocument | null>(null);
+  const [htmlDocuments, setHtmlDocuments] = useState<UiHtmlDocument[]>([]);
   const [view, setView] = useState<View>('today');
   const [taskNavigation, setTaskNavigation] = useState<{ noteId: string; line: number; sequence: number } | null>(null);
   const [status, setStatus] = useState<UiVaultStatus | null>(null);
@@ -827,14 +829,18 @@ export default function App() {
       setVaultSetup(null);
       setStatusError(null);
 
-      const [notesResult, databasesResult, foldersResult] = await Promise.allSettled([
+      const [notesResult, databasesResult, foldersResult, htmlDocumentsResult] = await Promise.allSettled([
         api.notes(),
         api.databases(),
         api.folders(),
+        typeof api.htmlDocuments === 'function' ? api.htmlDocuments() : Promise.resolve({ documents: [] }),
       ]);
       const guide = await api.gettingStartedCompleted().catch(() => ({ completed: false }));
       if (!cancelled && vaultRequest === vaultRequestRef.current) setGettingStartedVisible(!guide.completed);
       if (cancelled || vaultRequest !== vaultRequestRef.current) return;
+
+      setWorkspaceDocument(null);
+      setHtmlDocuments(htmlDocumentsResult.status === 'fulfilled' ? htmlDocumentsResult.value.documents : []);
 
       if (foldersResult.status === 'fulfilled') {
         setFolders(foldersResult.value.folders);
@@ -1896,6 +1902,8 @@ export default function App() {
         >
         <Sidebar
           onOpenDocument={(document) => { setView('notes'); setWorkspaceDocument(document); }}
+          htmlDocuments={htmlDocuments}
+          selectedDocumentPath={workspaceDocument?.path ?? null}
           view={view}
           onView={(next) => {
             setView(next);

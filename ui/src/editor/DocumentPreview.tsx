@@ -1,15 +1,17 @@
 import { useEffect, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import type { WorkspaceDocument } from '../types';
 import { api } from '../api';
 import { usePdfBlobUrl } from './usePdfBlobUrl';
 
-/** Inline HTML/iframe preview for PDF attachments and extracted text preview for Word documents. */
-export function DocumentPreview({ path, name }: { path: string; name: string }) {
-  const word = name.toLowerCase().endsWith('.docx');
+/** Inline sandboxed preview for HTML documents, iframe preview for PDF attachments, and text preview for Word documents. */
+export function DocumentPreview({ path, name, kind }: WorkspaceDocument) {
+  const html = kind === 'html';
+  const word = !html && name.toLowerCase().endsWith('.docx');
   const [body, setBody] = useState<string | null>(null);
   const [error, setError] = useState(false);
-  const { blobUrl, loading: pdfLoading, error: pdfError } = usePdfBlobUrl(word ? null : path);
+  const { blobUrl, loading: pdfLoading, error: pdfError } = usePdfBlobUrl(word || html ? null : path);
 
   useEffect(() => {
     if (!word) return;
@@ -25,6 +27,30 @@ export function DocumentPreview({ path, name }: { path: string; name: string }) 
       });
     return () => { active = false; };
   }, [path, word]);
+
+  if (html) {
+    const htmlHref = api.htmlDocumentUrl(path);
+    return (
+      <div className="flex min-h-0 flex-1 flex-col gap-2">
+        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+          <span className="truncate" title={path}>Sandboxed HTML preview · {path}</span>
+          <Button asChild size="xs" variant="outline">
+            <a href={htmlHref} target="_blank" rel="noopener noreferrer">
+              <ExternalLink data-icon="inline-start" />
+              Open HTML in new tab
+            </a>
+          </Button>
+        </div>
+        <iframe
+          key={path}
+          title={`Preview of ${name}`}
+          src={htmlHref}
+          sandbox=""
+          className="min-h-[28rem] w-full flex-1 rounded-md border bg-background"
+        />
+      </div>
+    );
+  }
 
   if (word) {
     return (

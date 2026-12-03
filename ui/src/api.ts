@@ -57,6 +57,7 @@ import type {
   UiApiErrorBody,
   UiFolderImpact,
   UiAttachment,
+  UiHtmlDocument,
 } from '../../src/ui-server/dto.js';
 import type { DatabaseView } from '../../src/database/database-view.js';
 import { invalidationForMutation } from './embeds/viewDataInvalidation.js';
@@ -239,6 +240,14 @@ export const api = {
 
   attachmentUrl(path: string): string {
     return `/api/attachments/open?path=${encodeURIComponent(path)}`;
+  },
+
+  htmlDocuments(): Promise<{ documents: UiHtmlDocument[] }> {
+    return request('/api/html-documents');
+  },
+
+  htmlDocumentUrl(path: string): string {
+    return `/api/html-documents/content?path=${encodeURIComponent(path)}`;
   },
 
   async docxPreview(path: string): Promise<string> {
