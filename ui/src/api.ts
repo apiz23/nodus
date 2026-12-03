@@ -589,6 +589,13 @@ export const api = {
     return request('/api/sync/byob/remote-items');
   },
 
+  syncByobItem(input: import('../../src/storage/byob-sync.js').ByobSyncItemInput): Promise<import('../../src/storage/byob-sync.js').ByobSyncItemResult> {
+    return request('/api/sync/byob/item', {
+      method: 'POST',
+      body: jsonBody(input),
+    });
+  },
+
   deleteByobRemoteItem(input: import('../../src/storage/byob-sync.js').ByobDeleteRemoteItemInput): Promise<import('../../src/storage/byob-sync.js').ByobDeleteRemoteItemResult> {
     return request('/api/sync/byob/remote-item', {
       method: 'DELETE',

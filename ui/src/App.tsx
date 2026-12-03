@@ -1857,6 +1857,37 @@ export default function App() {
     }
   }
 
+  async function handleSyncSingleItem(path: string, mode: 'push' | 'pull'): Promise<void> {
+    setSyncingNow(true);
+    try {
+      await api.syncByobItem({ path, kind: 'file', mode });
+      await Promise.all([refreshNotes(true), refreshDatabases(), refreshStatus()]);
+      setSearchRevision((value) => value + 1);
+      setBacklinksRevision((value) => value + 1);
+      if (mode === 'pull' && activeNote && activeNote.path === path) {
+        await openNoteById(activeNote.id);
+      }
+    } finally {
+      setSyncingNow(false);
+    }
+  }
+
+  async function handleDeleteSingleRemoteItem(path: string, alsoDeleteLocal: boolean): Promise<void> {
+    setSyncingNow(true);
+    try {
+      const result = await api.deleteByobRemoteItem({ path, kind: 'file', alsoDeleteLocal });
+      await Promise.all([refreshNotes(true), refreshDatabases(), refreshStatus()]);
+      setSearchRevision((value) => value + 1);
+      setBacklinksRevision((value) => value + 1);
+      if (result.deletedLocal && activeNote && activeNote.path === path) {
+        setActiveNote(null);
+        setSelectedNoteId(null);
+      }
+    } finally {
+      setSyncingNow(false);
+    }
+  }
+
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-background text-foreground">
       <a
@@ -1961,6 +1992,8 @@ export default function App() {
           }}
           onSwitchStorageMode={(mode) => { void handleSwitchStorageMode(mode); }}
           onSyncNow={() => { void handleSyncNow(); }}
+          onSyncSingleItem={handleSyncSingleItem}
+          onDeleteSingleRemoteItem={handleDeleteSingleRemoteItem}
           syncingNow={syncingNow}
           syncChanges={status?.sync?.pendingChanges?.changes}
           dirtyNoteId={dirty ? activeNote?.id ?? null : null}

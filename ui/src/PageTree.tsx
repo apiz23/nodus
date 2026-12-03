@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
-import { AlertCircle, ChevronRight, Copy, FilePlus, FileText, Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ChevronRight, CloudDownload, CloudUpload, Copy, FilePlus, FileText, Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import type { ByobLocalChange, ByobLocalChangeKind } from '../../src/storage/index.js';
 import type { UiFolderImpact, UiNoteSummary, UiSearchResult } from '../../src/ui-server/dto';
 import {
@@ -10,6 +10,7 @@ import {
   changeKindLabel,
 } from './syncChangeBadge';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -19,6 +20,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
@@ -75,6 +77,10 @@ interface PageTreeProps {
   onRetry: () => void;
   syncChanges?: readonly ByobLocalChange[];
   dirtyNoteId?: string | null;
+  byobOnline?: boolean;
+  onSyncSingleItem?: (path: string, mode: 'push' | 'pull') => Promise<void>;
+  onDeleteSingleRemoteItem?: (path: string, alsoDeleteLocal: boolean) => Promise<void>;
+  scrollContainerRef?: RefObject<HTMLDivElement | null>;
 }
 
 function addNote(root: FolderNode, note: UiNoteSummary): void {
@@ -207,6 +213,10 @@ export function PageTree({
   onRetry,
   syncChanges = [],
   dirtyNoteId = null,
+  byobOnline = false,
+  onSyncSingleItem,
+  onDeleteSingleRemoteItem,
+  scrollContainerRef,
 }: PageTreeProps) {
   const noteChangeByPath = useMemo(() => {
     const map = new Map<string, ByobLocalChangeKind>();
@@ -228,6 +238,54 @@ export function PageTree({
   const [expanded, setExpanded] = useState<Set<string>>(
     () => withFolderAncestors(readExpanded() ?? new Set(), initialNavigationPath ?? ''),
   );
+  const [remoteDeleteNote, setRemoteDeleteNote] = useState<UiNoteSummary | null>(null);
+  const [remoteDeleteAlsoLocal, setRemoteDeleteAlsoLocal] = useState(false);
+  const [remoteActionBusy, setRemoteActionBusy] = useState(false);
+  const [remoteFeedback, setRemoteFeedback] = useState<{ kind: 'ok' | 'error'; message: string } | null>(null);
+
+  async function handleSingleNoteSync(note: UiNoteSummary, mode: 'push' | 'pull'): Promise<void> {
+    if (!onSyncSingleItem || remoteActionBusy) return;
+    setRemoteActionBusy(true);
+    setRemoteFeedback(null);
+    try {
+      await onSyncSingleItem(note.path, mode);
+      const message = mode === 'push'
+        ? `Pushed "${note.title}" to Supabase.`
+        : `Pulled "${note.title}" from Supabase.`;
+      setRemoteFeedback({ kind: 'ok', message });
+      setActionAnnouncement(message);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : `Could not ${mode} "${note.title}".`;
+      setRemoteFeedback({ kind: 'error', message });
+      setActionAnnouncement(message);
+    } finally {
+      setRemoteActionBusy(false);
+    }
+  }
+
+  async function handleConfirmRemoteDelete(): Promise<void> {
+    if (!remoteDeleteNote || !onDeleteSingleRemoteItem || remoteActionBusy) return;
+    const note = remoteDeleteNote;
+    const alsoLocal = remoteDeleteAlsoLocal;
+    setRemoteActionBusy(true);
+    setRemoteFeedback(null);
+    try {
+      await onDeleteSingleRemoteItem(note.path, alsoLocal);
+      setRemoteDeleteNote(null);
+      setRemoteDeleteAlsoLocal(false);
+      const message = alsoLocal
+        ? `Deleted "${note.title}" from Supabase and local vault.`
+        : `Deleted "${note.title}" from Supabase (local copy kept).`;
+      setRemoteFeedback({ kind: 'ok', message });
+      setActionAnnouncement(message);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : `Could not delete "${note.title}" from Supabase.`;
+      setRemoteFeedback({ kind: 'error', message });
+      setActionAnnouncement(message);
+    } finally {
+      setRemoteActionBusy(false);
+    }
+  }
   const visibleTreeRows = useMemo(() => buildVisibleTreeRows(tree, expanded), [tree, expanded]);
   const treeRowIndices = useMemo(() => new Map(visibleTreeRows.map((row, index) => [row.key, index])), [visibleTreeRows]);
   const [focusedTreeRowKey, setFocusedTreeRowKey] = useState<string | null>(null);
@@ -258,7 +316,7 @@ export function PageTree({
   const activeTreeRowIndex = activeTreeRowKey === null ? undefined : treeRowIndices.get(activeTreeRowKey);
   const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
     count: visibleTreeRows.length,
-    getScrollElement: () => treeViewportRef.current,
+    getScrollElement: () => scrollContainerRef?.current ?? treeViewportRef.current,
     estimateSize: () => 28,
     getItemKey: (index) => visibleTreeRows[index]?.key ?? index,
     rangeExtractor: (range) => {
@@ -308,14 +366,21 @@ export function PageTree({
   const isSearching = query.trim() !== '' || filtersActive;
 
   useLayoutEffect(() => {
-    const viewport = treeViewportRef.current;
+    const viewport = scrollContainerRef?.current ?? treeViewportRef.current;
     const treeElement = treeElementRef.current;
     if (viewport === null || treeElement === null) return;
-    const viewportRect = viewport.getBoundingClientRect();
-    const treeRect = treeElement.getBoundingClientRect();
-    const nextMargin = Math.max(0, treeRect.top - viewportRect.top + viewport.scrollTop);
-    setTreeScrollMargin((current) => current === nextMargin ? current : nextMargin);
-  }, [error, folderError, isSearching, loading]);
+    const updateMargin = () => {
+      const viewportRect = viewport.getBoundingClientRect();
+      const treeRect = treeElement.getBoundingClientRect();
+      const nextMargin = Math.max(0, treeRect.top - viewportRect.top + viewport.scrollTop);
+      setTreeScrollMargin((current) => current === nextMargin ? current : nextMargin);
+    };
+    updateMargin();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(updateMargin);
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [error, folderError, isSearching, loading, remoteFeedback, scrollContainerRef, visibleTreeRows.length]);
 
   useLayoutEffect(() => {
     if (loading || isSearching || folderNavigation === undefined || selectedFolderPath !== folderNavigation.path) return;
@@ -531,8 +596,10 @@ export function PageTree({
     }
   };
 
+  const externalScroll = scrollContainerRef !== undefined;
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className={cn('flex flex-col', externalScroll ? 'shrink-0' : 'min-h-0 flex-1 overflow-hidden')}>
       <div className="mb-1 flex items-center justify-between gap-1 px-2 pt-1">
         <span className="text-[12px] font-medium text-muted-foreground">Pages</span>
         <div className="flex items-center gap-0.5">
@@ -545,7 +612,33 @@ export function PageTree({
         </div>
       </div>
 
-      <div ref={treeViewportRef} className="min-h-0 flex-1 overflow-y-auto px-1 pb-3">
+      <div ref={treeViewportRef} className={cn('pb-3', externalScroll ? 'px-0' : 'min-h-0 flex-1 overflow-y-auto px-1')}>
+        {remoteFeedback ? (
+          <div
+            role={remoteFeedback.kind === 'error' ? 'alert' : 'status'}
+            className={cn(
+              'mx-1 mb-2 flex items-start gap-1.5 rounded-md border px-2 py-1.5 text-[11px]',
+              remoteFeedback.kind === 'error'
+                ? 'border-destructive/30 bg-destructive/5 text-destructive'
+                : 'border-success/30 bg-success/5 text-foreground',
+            )}
+          >
+            {remoteFeedback.kind === 'error'
+              ? <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+              : <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-success" aria-hidden="true" />}
+            <span className="min-w-0 flex-1 break-words">{remoteFeedback.message}</span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              className="size-4 shrink-0"
+              aria-label="Dismiss sync notification"
+              onClick={() => setRemoteFeedback(null)}
+            >
+              <X className="size-3" />
+            </Button>
+          </div>
+        ) : null}
         {folderError === null ? null : <div role="alert" className="mx-1 mb-2 rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1.5 text-[11px] text-destructive">Folders could not be refreshed: {folderError}<Button type="button" variant="link" size="xs" onClick={onRetry}>Retry</Button></div>}
         {error === null ? null : (
           <div role="alert" className="mx-1 mb-2 rounded-md border border-destructive/30 bg-destructive/5 px-2 py-1.5 text-[11px] text-destructive">
@@ -643,6 +736,13 @@ export function PageTree({
                       noteChangeKind={row.kind === 'note' ? noteChangeByPath.get(row.note.path) : undefined}
                       folderChangeKind={row.kind === 'folder' ? folderChangeByPath.get(row.folder.path) : undefined}
                       dirtyDraft={row.kind === 'note' && row.note.id === dirtyNoteId}
+                      byobOnline={byobOnline && !remoteActionBusy}
+                      onPushNoteToSupabase={onSyncSingleItem ? (note) => void handleSingleNoteSync(note, 'push') : undefined}
+                      onPullNoteFromSupabase={onSyncSingleItem ? (note) => void handleSingleNoteSync(note, 'pull') : undefined}
+                      onDeleteNoteFromSupabase={onDeleteSingleRemoteItem ? (note) => {
+                        setRemoteDeleteAlsoLocal(false);
+                        setRemoteDeleteNote(note);
+                      } : undefined}
                     />
                   </div>
                 );
@@ -699,6 +799,46 @@ export function PageTree({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <AlertDialog
+        open={remoteDeleteNote !== null}
+        onOpenChange={(open) => {
+          if (!open && !remoteActionBusy) {
+            setRemoteDeleteNote(null);
+            setRemoteDeleteAlsoLocal(false);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this file from Supabase?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This removes the remote copy of <strong>{remoteDeleteNote?.title}</strong> (<code className="font-mono text-xs">{remoteDeleteNote?.path}</code>) from Supabase. Your local file stays on disk unless you check the option below.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <label className="flex items-center gap-2 text-xs">
+            <Checkbox
+              checked={remoteDeleteAlsoLocal}
+              disabled={remoteActionBusy}
+              onCheckedChange={(checked) => setRemoteDeleteAlsoLocal(checked === true)}
+            />
+            <span>Also delete the local file from this vault</span>
+          </label>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={remoteActionBusy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={remoteActionBusy}
+              onClick={(event) => {
+                event.preventDefault();
+                void handleConfirmRemoteDelete();
+              }}
+            >
+              {remoteActionBusy ? 'Deleting…' : 'Delete from Supabase'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
@@ -727,6 +867,10 @@ function TreeRowContent({
   noteChangeKind,
   folderChangeKind,
   dirtyDraft = false,
+  byobOnline = false,
+  onPushNoteToSupabase,
+  onPullNoteFromSupabase,
+  onDeleteNoteFromSupabase,
 }: {
   row: VisibleTreeRow;
   index: number;
@@ -751,6 +895,10 @@ function TreeRowContent({
   noteChangeKind?: ByobLocalChangeKind;
   folderChangeKind?: 'modified' | 'added';
   dirtyDraft?: boolean;
+  byobOnline?: boolean;
+  onPushNoteToSupabase?: (note: UiNoteSummary) => void;
+  onPullNoteFromSupabase?: (note: UiNoteSummary) => void;
+  onDeleteNoteFromSupabase?: (note: UiNoteSummary) => void;
 }) {
   const isActive = row.key === activeTreeRowKey;
   const rowTabIndex = isActive ? 0 : -1;
@@ -856,9 +1004,25 @@ function TreeRowContent({
     </Button>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button type="button" variant="ghost" size="icon-sm" tabIndex={rowTabIndex} className="size-7 shrink-0 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100" aria-label={`Actions for ${note.title}`} title={`Actions for ${note.title}`} onClick={(event) => event.stopPropagation()}><MoreHorizontal /></Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          tabIndex={rowTabIndex}
+          className={cn(
+            'size-7 shrink-0 opacity-100 transition-opacity focus-visible:ring-2 focus-visible:ring-ring/80',
+            note.id === selectedId
+              ? 'md:opacity-70 md:hover:opacity-100 md:focus-visible:opacity-100'
+              : 'md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100',
+          )}
+          aria-label={`Actions for ${note.title}`}
+          title={`Actions for ${note.title}`}
+          onClick={(event) => event.stopPropagation()}
+        >
+          <MoreHorizontal />
+        </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="right" align="start" className="w-48">
+      <DropdownMenuContent side="right" align="start" className="w-52">
         <DropdownMenuItem onSelect={() => onRenameNote(note.id)}><Pencil />Rename path</DropdownMenuItem>
         <DropdownMenuItem onSelect={() => {
           if (typeof navigator === 'undefined' || navigator.clipboard?.writeText === undefined) {
@@ -870,6 +1034,27 @@ function TreeRowContent({
             () => onActionAnnouncement('Could not copy note path.'),
           );
         }}><Copy />Copy relative path</DropdownMenuItem>
+        {byobOnline && (onPushNoteToSupabase || onPullNoteFromSupabase || onDeleteNoteFromSupabase) ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel className="text-[11px] font-medium text-muted-foreground">Supabase</DropdownMenuLabel>
+            {onPushNoteToSupabase ? (
+              <DropdownMenuItem onSelect={() => onPushNoteToSupabase(note)}>
+                <CloudUpload />Push to Supabase
+              </DropdownMenuItem>
+            ) : null}
+            {onPullNoteFromSupabase ? (
+              <DropdownMenuItem onSelect={() => onPullNoteFromSupabase(note)}>
+                <CloudDownload />Pull from Supabase
+              </DropdownMenuItem>
+            ) : null}
+            {onDeleteNoteFromSupabase ? (
+              <DropdownMenuItem variant="destructive" onSelect={() => onDeleteNoteFromSupabase(note)}>
+                <Trash2 />Delete from Supabase…
+              </DropdownMenuItem>
+            ) : null}
+          </>
+        ) : null}
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" onSelect={() => onDeleteNote(note.id)}><Trash2 />Delete note</DropdownMenuItem>
       </DropdownMenuContent>

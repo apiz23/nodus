@@ -141,6 +141,20 @@ export interface ByobPurgeWorkspaceResult extends SupabaseWorkspacePurgeResult {
   disconnected: boolean;
 }
 
+export interface ByobSyncItemInput {
+  path: string;
+  kind?: 'file' | 'binary';
+  mode: 'push' | 'pull';
+}
+
+export interface ByobSyncItemResult {
+  path: string;
+  kind: 'file' | 'binary';
+  mode: 'push' | 'pull';
+  syncedAt: string;
+  contentHash: string;
+}
+
 const REMOTE_PREVIEW_CHARS = 700;
 const REMOTE_PREVIEW_LIMIT = 40;
 
@@ -1101,5 +1115,82 @@ export async function purgeByobRemoteWorkspace(
   return {
     ...purgeResult,
     disconnected,
+  };
+}
+
+/**
+ * Pushes or pulls a single file or binary attachment between the local vault
+ * and Supabase, updating only that path in `.nodus/byob-sync-state.json`.
+ */
+export async function syncByobItem(
+  vaultRoot: string,
+  input: ByobSyncItemInput,
+  options?: { fetchImpl?: typeof fetch; provider?: SupabaseStorageProvider },
+): Promise<ByobSyncItemResult> {
+  const path = assertValidRemoteItemPath(input.path);
+  const kind = input.kind ?? 'file';
+  const mode = input.mode;
+  const provider = await resolveProvider(vaultRoot, options);
+  const state = await readByobSyncState(vaultRoot);
+  const syncedAt = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  let contentHash: string;
+
+  if (kind === 'file') {
+    if (!isSyncableTextPath(path)) {
+      throw new StorageError('UNSAFE_PATH', `"${path}" is not a syncable text path.`);
+    }
+    const local = await LocalFsProvider.open(vaultRoot);
+    if (mode === 'push') {
+      const content = await local.readFile(path);
+      const meta = await provider.writeFile(path, content);
+      contentHash = meta.contentHash;
+      if (typeof provider.syncStructuredSnapshot === 'function') {
+        const structured = await buildStructuredSnapshot(vaultRoot, syncedAt);
+        await provider.syncStructuredSnapshot(structured);
+      }
+    } else {
+      const content = await provider.readFile(path);
+      const meta = await local.writeFile(path, content);
+      contentHash = meta.contentHash;
+    }
+    state.files[path] = { localHash: contentHash, remoteHash: contentHash };
+    state.lastSyncAt = syncedAt;
+    await writeByobSyncState(vaultRoot, state);
+  } else {
+    const absolute = join(vaultRoot, ...path.split('/'));
+    if (!(await isInsideRoot(vaultRoot, absolute))) {
+      throw new StorageError('UNSAFE_PATH', `"${path}" must stay inside the vault.`);
+    }
+    if (mode === 'push') {
+      const bytes = await readFile(absolute);
+      contentHash = createHash('sha256').update(bytes).digest('hex');
+      await provider.uploadAttachment(path, bytes);
+      const remoteList = await provider.listFiles();
+      const manifestMeta = remoteList.find((item) => item.path === ATTACHMENTS_MANIFEST_PATH);
+      const manifest = manifestMeta
+        ? parseAttachmentsManifest(await provider.readFile(ATTACHMENTS_MANIFEST_PATH))
+        : {};
+      manifest[path] = contentHash;
+      await provider.writeFile(ATTACHMENTS_MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`);
+    } else {
+      const bytes = await provider.downloadAttachment(path);
+      contentHash = createHash('sha256').update(bytes).digest('hex');
+      await mkdir(join(absolute, '..'), { recursive: true });
+      await writeFileAtomic(absolute, bytes);
+    }
+    state.binaries = {
+      ...(state.binaries ?? {}),
+      [path]: { localHash: contentHash, remoteHash: contentHash },
+    };
+    state.lastSyncAt = syncedAt;
+    await writeByobSyncState(vaultRoot, state);
+  }
+
+  return {
+    path,
+    kind,
+    mode,
+    syncedAt,
+    contentHash,
   };
 }

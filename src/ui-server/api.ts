@@ -43,6 +43,7 @@ import {
   restoreBackup,
   saveByobConfig,
   seedStarterWorkspace,
+  syncByobItem,
   syncByobVault,
   toPublicByobConfig,
   validateBackup,
@@ -780,6 +781,44 @@ export function createLocalApiMiddleware(
           throw new ApiError(409, 'SYNC_NOT_CONFIGURED', 'Enable Supabase Online mode before browsing remote data.');
         }
         throw new ApiError(502, 'SYNC_REMOTE_LIST_FAILED', error instanceof Error ? error.message : 'Could not list remote Supabase data.');
+      }
+    }
+
+    if (method === 'POST' && path === '/api/sync/byob/item') {
+      const body = await readJson(req);
+      requireAllowedKeys(body, ['path', 'kind', 'mode'], 'request');
+      if (typeof body.path !== 'string' || body.path.trim() === '') {
+        throw new ApiError(400, 'INVALID_INPUT', 'path must be a non-empty string.');
+      }
+      const kind = body.kind === undefined ? 'file' : body.kind;
+      if (kind !== 'file' && kind !== 'binary') {
+        throw new ApiError(400, 'INVALID_INPUT', 'kind must be "file" or "binary".');
+      }
+      if (body.mode !== 'push' && body.mode !== 'pull') {
+        throw new ApiError(400, 'INVALID_INPUT', 'mode must be "push" or "pull".');
+      }
+      const vault = await getVault();
+      try {
+        const result = await syncByobItem(
+          vault.root,
+          { path: body.path, kind, mode: body.mode },
+          { fetchImpl: options.byobFetch },
+        );
+        if (result.mode === 'pull') {
+          invalidateVaultCaches(vault);
+        }
+        return sendJson(res, 200, result);
+      } catch (error) {
+        if (isStorageError(error) && error.code === 'INVALID_INPUT') {
+          throw new ApiError(409, 'SYNC_NOT_CONFIGURED', 'Enable Supabase Online mode before syncing an item.');
+        }
+        if (isStorageError(error) && error.code === 'UNSAFE_PATH') {
+          throw error;
+        }
+        if (isStorageError(error) && error.code === 'NOT_FOUND') {
+          throw new ApiError(404, 'NOT_FOUND', error.message);
+        }
+        throw new ApiError(502, 'SYNC_ITEM_FAILED', error instanceof Error ? error.message : 'Single-item sync failed.');
       }
     }
 

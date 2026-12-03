@@ -259,6 +259,26 @@ describe('BYOB Supabase sync CRUD deletion', () => {
     expect(listBody.workspaceId).toBe('team-alpha');
     expect(listBody.items.length).toBe(3);
 
+    // Single-file push & pull via POST /api/sync/byob/item
+    await writeFile(join(vault, 'notes', 'single.md'), '# Single Note\n\nPushed alone.\n', 'utf8');
+    const pushItemRes = await fetch(`${base}/api/sync/byob/item`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ path: 'notes/single.md', kind: 'file', mode: 'push' }),
+    });
+    expect(pushItemRes.status).toBe(200);
+    const pushItemBody = await pushItemRes.json() as { path: string; mode: string; contentHash: string };
+    expect(pushItemBody.path).toBe('notes/single.md');
+    expect(pushItemBody.mode).toBe('push');
+
+    const pullItemRes = await fetch(`${base}/api/sync/byob/item`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ path: 'notes/remote-only.md', kind: 'file', mode: 'pull' }),
+    });
+    expect(pullItemRes.status).toBe(200);
+    expect(await readFile(join(vault, 'notes', 'remote-only.md'), 'utf8')).toContain('# Remote Only');
+
     const delRes = await fetch(`${base}/api/sync/byob/remote-item`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },

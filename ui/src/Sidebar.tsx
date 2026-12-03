@@ -7,11 +7,13 @@ import {
   ChevronDown,
   CircleHelp,
   Cloud,
+  CloudUpload,
   Database,
   Compass,
   FileText,
   FolderKanban,
   FolderOpen,
+  FolderSearch,
   GitBranch,
   HardDrive,
   ListTodo,
@@ -22,6 +24,7 @@ import {
   Settings,
   CopyPlus,
   Sun,
+  Trash2,
   X,
 } from 'lucide-react';
 import type { ByobLocalChange } from '../../src/storage/index.js';
@@ -152,6 +155,8 @@ interface SidebarProps {
   onOpenProject?: (projectName: string) => void;
   onSwitchStorageMode?: (mode: 'local' | 'online') => void;
   onSyncNow?: () => void;
+  onSyncSingleItem?: (path: string, mode: 'push' | 'pull') => Promise<void>;
+  onDeleteSingleRemoteItem?: (path: string, alsoDeleteLocal: boolean) => Promise<void>;
   syncingNow?: boolean;
   syncChanges?: readonly ByobLocalChange[];
   dirtyNoteId?: string | null;
@@ -229,6 +234,8 @@ export function Sidebar({
   onOpenProject,
   onSwitchStorageMode,
   onSyncNow,
+  onSyncSingleItem,
+  onDeleteSingleRemoteItem,
   syncingNow = false,
   syncChanges,
   dirtyNoteId = null,
@@ -240,6 +247,7 @@ export function Sidebar({
   const discoveredProjects = projects ?? extractProjectNames(notes);
   const compact = collapsed && !open;
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const sidebarScrollRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   const openSearchPanelRef = useRef(openSearchPanel);
@@ -363,6 +371,12 @@ export function Sidebar({
                     {syncingNow ? 'Syncing with Supabase…' : 'Sync now with Supabase'}
                   </DropdownMenuItem>
                   <DropdownMenuItem
+                    onSelect={() => { onView('settings'); onClose(); }}
+                  >
+                    <FolderSearch />
+                    Manage Supabase data
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
                     disabled={navigationLocked || syncingNow}
                     onSelect={() => { onSwitchStorageMode?.('local'); }}
                   >
@@ -393,14 +407,41 @@ export function Sidebar({
           {!compact && pendingSummary !== undefined ? (
             pendingSummary.total === 0 ? (
               status?.sync?.lastSyncAt ? (
-                <Badge
-                  variant="outline"
-                  className="shrink-0 gap-1 border-success/40 px-1.5 py-0 text-[10px] font-medium text-success"
-                  title={`All tracked files match Supabase (${status.sync.lastSyncAt})`}
-                >
-                  <Check className="size-2.5" aria-hidden="true" />
-                  Synced
-                </Badge>
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      className="h-5 shrink-0 gap-1 border-success/40 px-1.5 text-[10px] font-medium text-success hover:bg-success/10 hover:text-success"
+                      aria-label={`Supabase synced (${status.sync.lastSyncAt}). Open sync actions`}
+                      title={`All tracked files match Supabase (${status.sync.lastSyncAt})`}
+                    >
+                      <Check className="size-2.5" aria-hidden="true" />
+                      Synced
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" side="bottom" className="w-64 space-y-2 p-3" aria-label="Supabase sync actions">
+                    <div>
+                      <p className="text-xs font-semibold">Supabase Synced</p>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        Last synced {status.sync.lastSyncAt}. Use any page&apos;s ⋯ menu for single-file Push, Pull, or Delete from Supabase.
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {isOnline && onSyncNow ? (
+                        <Button type="button" size="xs" disabled={navigationLocked || syncingNow} onClick={() => onSyncNow()}>
+                          <RefreshCw className={cn('size-3', syncingNow && 'animate-spin')} data-icon="inline-start" />
+                          {syncingNow ? 'Syncing…' : 'Sync now'}
+                        </Button>
+                      ) : null}
+                      <Button type="button" size="xs" variant="outline" onClick={() => { onView('settings'); onClose(); }}>
+                        <FolderSearch className="size-3" data-icon="inline-start" />
+                        Manage remote data
+                      </Button>
+                    </div>
+                  </PopoverContent>
+                </Popover>
               ) : null
             ) : (
               <Popover>
@@ -417,7 +458,7 @@ export function Sidebar({
                     {pendingSummary.total}
                   </Button>
                 </PopoverTrigger>
-                <PopoverContent align="start" side="bottom" className="w-72 p-0" aria-label="Pending Supabase sync changes">
+                <PopoverContent align="start" side="bottom" className="w-80 p-0" aria-label="Pending Supabase sync changes">
                   <div className="flex items-center justify-between gap-2 border-b px-3 py-2">
                     <div className="min-w-0">
                       <p className="text-xs font-semibold">Pending Sync Changes</p>
@@ -433,7 +474,7 @@ export function Sidebar({
                         onClick={() => onSyncNow()}
                       >
                         <RefreshCw className={cn('size-3', syncingNow && 'animate-spin')} data-icon="inline-start" />
-                        {syncingNow ? 'Syncing…' : 'Sync now'}
+                        {syncingNow ? 'Syncing…' : 'Sync all'}
                       </Button>
                     ) : (
                       <Button
@@ -451,7 +492,7 @@ export function Sidebar({
                     {pendingSummary.changes.map((change) => {
                       const matchedNote = noteByPath.get(change.path);
                       return (
-                        <li key={change.path} className="flex items-center gap-2 py-1.5">
+                        <li key={change.path} className="flex items-center gap-1.5 py-1.5">
                           <span
                             className={cn('w-3.5 shrink-0 text-center font-mono text-[11px] font-semibold', changeKindColorClass(change.kind))}
                             title={changeKindLabel(change.kind)}
@@ -477,10 +518,50 @@ export function Sidebar({
                               {change.path}
                             </span>
                           )}
+                          {isOnline && change.kind !== 'deleted' && onSyncSingleItem ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              className="size-6 shrink-0"
+                              disabled={navigationLocked || syncingNow}
+                              aria-label={`Push ${change.path} to Supabase`}
+                              title={`Push ${change.path} to Supabase`}
+                              onClick={() => { void onSyncSingleItem(change.path, 'push'); }}
+                            >
+                              <CloudUpload className="size-3" />
+                            </Button>
+                          ) : null}
+                          {isOnline && change.kind === 'deleted' && onDeleteSingleRemoteItem ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-xs"
+                              className="size-6 shrink-0 text-destructive hover:text-destructive"
+                              disabled={navigationLocked || syncingNow}
+                              aria-label={`Delete ${change.path} from Supabase`}
+                              title={`Delete ${change.path} from Supabase`}
+                              onClick={() => { void onDeleteSingleRemoteItem(change.path, false); }}
+                            >
+                              <Trash2 className="size-3" />
+                            </Button>
+                          ) : null}
                         </li>
                       );
                     })}
                   </ul>
+                  <div className="border-t px-2 py-1.5">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="xs"
+                      className="w-full justify-start text-[11px] text-muted-foreground"
+                      onClick={() => { onView('settings'); onClose(); }}
+                    >
+                      <FolderSearch className="size-3" data-icon="inline-start" />
+                      Manage all remote Supabase data…
+                    </Button>
+                  </div>
                 </PopoverContent>
               </Popover>
             )
@@ -567,11 +648,18 @@ export function Sidebar({
           </Button>)}
         </div> : null}
 
+        <div
+          ref={sidebarScrollRef}
+          className={cn(
+            'flex min-h-0 w-full flex-1 flex-col gap-2 overflow-y-auto overflow-x-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+            compact && 'md:items-center',
+          )}
+        >
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          className={cn('h-7 w-full justify-start gap-1.5 px-2 text-[13px] font-normal text-muted-foreground hover:text-foreground', compact && 'md:justify-center md:px-0')}
+          className={cn('h-7 w-full shrink-0 justify-start gap-1.5 px-2 text-[13px] font-normal text-muted-foreground hover:text-foreground', compact && 'md:justify-center md:px-0')}
           onClick={() => onView('templates')}
           disabled={navigationLocked}
           aria-label="Create from template"
@@ -687,12 +775,17 @@ export function Sidebar({
             onRetry={onRetry}
             syncChanges={resolvedChanges}
             dirtyNoteId={dirtyNoteId}
+            byobOnline={isOnline}
+            onSyncSingleItem={onSyncSingleItem}
+            onDeleteSingleRemoteItem={onDeleteSingleRemoteItem}
+            scrollContainerRef={sidebarScrollRef}
           />
         )}
 
         {!compact && status && onOpenDocument && <WorkspaceDocuments key={status.vault.path} onOpenDocument={onOpenDocument} />}
+        </div>
 
-        <div className={cn('mt-auto w-full border-t border-sidebar-border px-1 pt-2.5', compact && 'md:flex md:flex-col md:items-center md:px-0')}>
+        <div className={cn('mt-auto w-full shrink-0 border-t border-sidebar-border px-1 pt-2.5', compact && 'md:flex md:flex-col md:items-center md:px-0')}>
           <Button
             type="button"
             variant="ghost"
