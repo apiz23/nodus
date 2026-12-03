@@ -4,10 +4,12 @@ import { NODUS_LOOP_PATH } from './NodusMark';
 
 type LogoSplashProps = {
   onDone?: () => void;
+  /** Milliseconds to hold the finished mark before dismissing (default: 2000). */
+  holdMs?: number;
 };
 
 /** A one-shot, reduced-motion-aware animation of Nodus's linked-loop mark. */
-export function LogoSplash({ onDone }: LogoSplashProps) {
+export function LogoSplash({ onDone, holdMs = 2000 }: LogoSplashProps) {
   const onDoneRef = useRef(onDone);
   const completedRef = useRef(false);
   const completionTimeoutRef = useRef<number | null>(null);
@@ -24,14 +26,19 @@ export function LogoSplash({ onDone }: LogoSplashProps) {
 
     if (reducedMotion) {
       complete();
+      return undefined;
     }
 
+    // Safety fallback in case CSS animationend does not fire.
+    const fallbackTimeout = window.setTimeout(complete, holdMs + 3500);
+
     return () => {
+      window.clearTimeout(fallbackTimeout);
       if (completionTimeoutRef.current !== null) {
         window.clearTimeout(completionTimeoutRef.current);
       }
     };
-  }, []);
+  }, [holdMs]);
 
   return (
     <div className="nodus-logo-splash" aria-hidden="false">
@@ -61,7 +68,7 @@ export function LogoSplash({ onDone }: LogoSplashProps) {
           pathLength="1"
           onAnimationEnd={(event) => {
             if (event.animationName !== 'nodus-logo-connect' || completionTimeoutRef.current !== null) return;
-            completionTimeoutRef.current = window.setTimeout(complete, 2000);
+            completionTimeoutRef.current = window.setTimeout(complete, holdMs);
           }}
         />
       </svg>

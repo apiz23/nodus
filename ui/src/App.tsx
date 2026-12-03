@@ -733,20 +733,20 @@ export default function App() {
     }
   }
 
-  function createFirstVault(): void {
-    void finishFirstRun(() => api.createDefaultVault());
+  function createFirstVault(seedDemo: boolean): void {
+    void finishFirstRun(() => api.createDefaultVault({ seedDemo }));
   }
 
-  function pickFirstVault(): void {
+  function pickFirstVault(seedDemo: boolean): void {
     void finishFirstRun(async () => {
-      const result = await api.pickVault();
+      const result = await api.pickVault({ seedDemo });
       if (result.canceled) return null;
       return result.status;
     });
   }
 
-  function openFirstVault(path: string): void {
-    void finishFirstRun(() => api.openVault({ path }));
+  function openFirstVault(path: string, seedDemo: boolean): void {
+    void finishFirstRun(() => api.openVault({ path, seedDemo }));
   }
 
   async function refreshDatabases(quiet = false): Promise<void> {

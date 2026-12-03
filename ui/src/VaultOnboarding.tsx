@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AlertCircle, FolderOpen, FolderPlus, HardDrive } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import type { UiVaultSetupState } from '../../src/ui-server/dto';
 
@@ -8,13 +9,14 @@ interface VaultOnboardingProps {
   setup: UiVaultSetupState;
   error: string | null;
   busy: boolean;
-  onCreateDefault: () => void;
-  onBrowseExisting: () => void;
-  onOpenPath: (path: string) => void;
+  onCreateDefault: (seedDemo: boolean) => void;
+  onBrowseExisting: (seedDemo: boolean) => void;
+  onOpenPath: (path: string, seedDemo: boolean) => void;
 }
 
 export function VaultOnboarding({ setup, error, busy, onCreateDefault, onBrowseExisting, onOpenPath }: VaultOnboardingProps) {
   const [path, setPath] = useState(setup.savedVaultPath ?? '');
+  const [seedDemo, setSeedDemo] = useState(true);
 
   return (
     <main className="flex min-h-dvh items-center justify-center bg-background px-4 py-8 text-foreground">
@@ -32,7 +34,23 @@ export function VaultOnboarding({ setup, error, busy, onCreateDefault, onBrowseE
           </div>
         ) : null}
 
-        <div className="mt-7 space-y-4">
+        <div className="mt-5 flex items-start gap-3 rounded-lg border bg-muted/20 px-4 py-3">
+          <Checkbox
+            id="onboarding-seed-demo"
+            checked={seedDemo}
+            onCheckedChange={(checked) => setSeedDemo(checked === true)}
+            disabled={busy}
+            className="mt-0.5"
+          />
+          <label htmlFor="onboarding-seed-demo" className="cursor-pointer select-none space-y-0.5">
+            <span className="block text-sm font-medium leading-none">Include basic demo data</span>
+            <span className="block text-xs leading-relaxed text-muted-foreground">
+              Populates an empty folder with starter notes, a sample project database, and templates so you can explore right away. Uncheck to start with a blank vault.
+            </span>
+          </label>
+        </div>
+
+        <div className="mt-5 space-y-4">
           <div className="rounded-lg border p-4">
             <div className="flex items-start gap-3">
               <FolderPlus className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -41,7 +59,7 @@ export function VaultOnboarding({ setup, error, busy, onCreateDefault, onBrowseE
                 <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                   Use Nodus’s default local folder. It will be created only after you choose this option.
                 </p>
-                <Button className="mt-3" size="sm" onClick={onCreateDefault} disabled={busy}>
+                <Button className="mt-3" size="sm" onClick={() => onCreateDefault(seedDemo)} disabled={busy}>
                   {busy ? 'Opening…' : 'Use default vault'}
                 </Button>
               </div>
@@ -54,7 +72,7 @@ export function VaultOnboarding({ setup, error, busy, onCreateDefault, onBrowseE
               <div className="min-w-0 flex-1">
                 <h2 className="text-sm font-medium">Open an existing folder</h2>
                 <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                  A vault is a regular folder containing Markdown notes and Nodus database files. If you select an empty folder, Nodus will use it as a new empty vault.
+                  A vault is a regular folder containing Markdown notes and Nodus database files. Existing notes are never overwritten.
                 </p>
                 <div className="mt-3 space-y-2">
                   <label htmlFor="onboarding-vault-path" className="text-xs font-medium">Folder path</label>
@@ -66,7 +84,7 @@ export function VaultOnboarding({ setup, error, busy, onCreateDefault, onBrowseE
                       onKeyDown={(event) => {
                         if (event.key === 'Enter' && path.trim() !== '' && !busy) {
                           event.preventDefault();
-                          onOpenPath(path.trim());
+                          onOpenPath(path.trim(), seedDemo);
                         }
                       }}
                       placeholder="Choose or enter an absolute folder path"
@@ -75,10 +93,10 @@ export function VaultOnboarding({ setup, error, busy, onCreateDefault, onBrowseE
                       className="min-w-0 font-mono text-xs"
                       disabled={busy}
                     />
-                    <Button type="button" variant="outline" size="sm" onClick={onBrowseExisting} disabled={busy}>
+                    <Button type="button" variant="outline" size="sm" onClick={() => onBrowseExisting(seedDemo)} disabled={busy}>
                       <FolderOpen data-icon="inline-start" /> Browse
                     </Button>
-                    <Button type="button" size="sm" onClick={() => onOpenPath(path.trim())} disabled={busy || path.trim() === ''}>
+                    <Button type="button" size="sm" onClick={() => onOpenPath(path.trim(), seedDemo)} disabled={busy || path.trim() === ''}>
                       Open folder
                     </Button>
                   </div>

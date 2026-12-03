@@ -202,6 +202,8 @@ export type UiVaultPickResult =
 
 export interface UiOpenVaultInput {
   path: string;
+  /** Optional first-run preference: true seeds starter demo data into an empty vault, false keeps it empty. */
+  seedDemo?: boolean;
 }
 
 export interface UiVaultStatus {
