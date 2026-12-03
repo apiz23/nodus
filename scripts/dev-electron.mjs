@@ -1,9 +1,12 @@
 import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
+const require = createRequire(import.meta.url);
 const devUrl = 'http://127.0.0.1:5173/app';
 const healthUrl = 'http://127.0.0.1:5173/api/status';
 
@@ -34,21 +37,24 @@ async function waitForServer(url, timeoutMs = 30_000) {
 
 await runStep(process.execPath, [resolve(root, 'scripts/build-electron.mjs')]);
 
-const viteBin = resolve(root, 'node_modules/.bin/vite');
-const electronBin = resolve(root, 'node_modules/.bin/electron');
+const vitePkgPath = require.resolve('vite/package.json');
+const vitePkg = JSON.parse(readFileSync(vitePkgPath, 'utf8'));
+const viteEntry = resolve(dirname(vitePkgPath), vitePkg.bin.vite);
+const electronBin = require('electron');
 
-const vite = spawn(viteBin, ['--config', 'ui/vite.config.ts'], {
+const vite = spawn(process.execPath, [viteEntry, '--config', 'ui/vite.config.ts'], {
   cwd: root,
   stdio: 'inherit',
   env: { ...process.env },
 });
 
 let electron = null;
+const isRunning = (child) => child && child.exitCode === null && child.signalCode === null;
 const cleanup = () => {
-  if (electron && !electron.killed) {
+  if (isRunning(electron)) {
     electron.kill('SIGTERM');
   }
-  if (!vite.killed) {
+  if (isRunning(vite)) {
     vite.kill('SIGTERM');
   }
 };
