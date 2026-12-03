@@ -4,8 +4,11 @@ import {
   Check,
   CheckCircle2,
   Cloud,
+  CloudDownload,
+  CloudUpload,
   Copy,
   Database,
+  FolderSearch,
   GitCompare,
   Loader2,
   RefreshCw,
@@ -13,16 +16,31 @@ import {
 } from 'lucide-react';
 import type {
   ByobConflictResolution,
+  ByobPurgeWorkspaceResult,
   ByobRemoteCheck,
+  ByobRemoteInventory,
+  ByobRemoteItem,
   ByobSyncMode,
   ByobSyncResult,
 } from '../../src/storage/byob-sync';
 import type { SupabaseConnectionCheckResult } from '../../src/storage/supabase-provider';
 import type { UiByobSyncStatusResponse } from '../../src/ui-server/dto';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { api, ApiError } from './api';
 import { changeKindCode, changeKindColorClass, changeKindLabel } from './syncChangeBadge';
 
@@ -47,10 +65,18 @@ export function ByobSyncSection({
   const [supabaseUrl, setSupabaseUrl] = useState('');
   const [anonKey, setAnonKey] = useState('');
   const [workspaceId, setWorkspaceId] = useState('default');
-  const [busyAction, setBusyAction] = useState<null | 'save' | 'test' | 'sync' | 'clear' | 'check'>(null);
+  const [busyAction, setBusyAction] = useState<null | 'save' | 'test' | 'sync' | 'clear' | 'check' | 'remote-list' | 'remote-sync' | 'remote-delete' | 'purge'>(null);
   const [error, setError] = useState<string | null>(null);
   const [checkResult, setCheckResult] = useState<SupabaseConnectionCheckResult | null>(null);
   const [remoteCheck, setRemoteCheck] = useState<ByobRemoteCheck | null>(null);
+  const [remoteInventory, setRemoteInventory] = useState<ByobRemoteInventory | null>(null);
+  const [remoteFilter, setRemoteFilter] = useState('');
+  const [pendingDeleteItem, setPendingDeleteItem] = useState<ByobRemoteItem | null>(null);
+  const [alsoDeleteLocal, setAlsoDeleteLocal] = useState(false);
+  const [purgeDialogOpen, setPurgeDialogOpen] = useState(false);
+  const [purgeConfirmText, setPurgeConfirmText] = useState('');
+  const [purgeDisconnect, setPurgeDisconnect] = useState(false);
+  const [deleteNotice, setDeleteNotice] = useState<string | null>(null);
   const [syncResult, setSyncResult] = useState<ByobSyncResult | null>(null);
   const [resolutions, setResolutions] = useState<Record<string, ByobConflictResolution>>({});
   const [sqlOpen, setSqlOpen] = useState(false);
@@ -82,7 +108,7 @@ export function ByobSyncSection({
     void loadStatus();
   }, [vaultPath, loadStatus]);
 
-  async function runBusy<T>(kind: 'save' | 'test' | 'sync' | 'clear' | 'check', task: () => Promise<T>): Promise<T | null> {
+  async function runBusy<T>(kind: 'save' | 'test' | 'sync' | 'clear' | 'check' | 'remote-list' | 'remote-sync' | 'remote-delete' | 'purge', task: () => Promise<T>): Promise<T | null> {
     setBusyAction(kind);
     onActivityChange?.(true);
     setError(null);
@@ -170,6 +196,82 @@ export function ByobSyncSection({
   async function handleCheckRemote() {
     const diff = await runBusy('check', () => api.checkByobRemote());
     if (diff) setRemoteCheck(diff);
+  }
+
+  async function handleLoadRemoteInventory() {
+    setDeleteNotice(null);
+    const inventory = await runBusy('remote-list', () => api.byobRemoteItems());
+    if (inventory) setRemoteInventory(inventory);
+  }
+
+  async function handleSyncSingleItem(path: string, kind: 'file' | 'binary', mode: 'push' | 'pull') {
+    setDeleteNotice(null);
+    const result = await runBusy('remote-sync', () => api.syncByobItem({ path, kind, mode }));
+    if (result) {
+      setDeleteNotice(
+        mode === 'push'
+          ? `Pushed "${result.path}" to Supabase.`
+          : `Pulled "${result.path}" from Supabase.`,
+      );
+      await loadStatus();
+      if (remoteInventory) {
+        const refreshed = await api.byobRemoteItems().catch(() => null);
+        if (refreshed) setRemoteInventory(refreshed);
+      }
+      onVaultSyncChange();
+    }
+  }
+
+  async function handleConfirmDeleteRemoteItem() {
+    if (!pendingDeleteItem) return;
+    const item = pendingDeleteItem;
+    const deleteLocal = alsoDeleteLocal;
+    setPendingDeleteItem(null);
+    setAlsoDeleteLocal(false);
+    const result = await runBusy('remote-delete', () =>
+      api.deleteByobRemoteItem({ path: item.path, kind: item.kind, alsoDeleteLocal: deleteLocal }),
+    );
+    if (result) {
+      setRemoteInventory((current) =>
+        current
+          ? {
+              ...current,
+              items: current.items.filter((entry) => !(entry.path === item.path && entry.kind === item.kind)),
+              fileCount: item.kind === 'file' ? Math.max(0, current.fileCount - 1) : current.fileCount,
+              binaryCount: item.kind === 'binary' ? Math.max(0, current.binaryCount - 1) : current.binaryCount,
+            }
+          : null,
+      );
+      setDeleteNotice(
+        result.deletedLocal
+          ? `Deleted "${result.path}" from Supabase and local vault.`
+          : `Deleted "${result.path}" from Supabase (local copy kept).`,
+      );
+      await loadStatus();
+      onVaultSyncChange();
+    }
+  }
+
+  async function handleConfirmPurgeWorkspace() {
+    const activeWorkspace = byobStatus?.config?.workspaceId ?? workspaceId.trim();
+    if (!activeWorkspace || purgeConfirmText.trim() !== activeWorkspace) return;
+    const shouldDisconnect = purgeDisconnect;
+    setPurgeDialogOpen(false);
+    setPurgeConfirmText('');
+    setPurgeDisconnect(false);
+    const result: ByobPurgeWorkspaceResult | null = await runBusy('purge', () =>
+      api.purgeByobRemoteWorkspace({ confirmWorkspaceId: activeWorkspace, disconnect: shouldDisconnect }),
+    );
+    if (result) {
+      setRemoteInventory(null);
+      setRemoteCheck(null);
+      setSyncResult(null);
+      setDeleteNotice(
+        `Deleted ${result.deletedFiles} remote files and ${result.deletedAttachments} remote attachments from Supabase workspace "${result.workspaceId}"${result.structuredTablesCleared ? ' (including structured tables)' : ''}${result.disconnected ? ' and disconnected.' : '.'}`,
+      );
+      await loadStatus();
+      onVaultSyncChange();
+    }
   }
 
   async function handleCopySql() {
@@ -347,6 +449,17 @@ export function ByobSyncSection({
               </Button>
               <Button
                 type="button"
+                variant="outline"
+                size="sm"
+                disabled={busyAction !== null}
+                onClick={() => void handleLoadRemoteInventory()}
+                title="Inspect or delete individual synced files in Supabase"
+              >
+                {busyAction === 'remote-list' ? <Loader2 data-icon="inline-start" className="animate-spin" /> : <FolderSearch data-icon="inline-start" />}
+                {busyAction === 'remote-list' ? 'Loading…' : 'Manage remote data'}
+              </Button>
+              <Button
+                type="button"
                 size="sm"
                 disabled={busyAction !== null}
                 onClick={() => void handleSync('two-way')}
@@ -372,6 +485,20 @@ export function ByobSyncSection({
               >
                 Pull Remote
               </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                disabled={busyAction !== null}
+                onClick={() => {
+                  setPurgeConfirmText('');
+                  setPurgeDisconnect(false);
+                  setPurgeDialogOpen(true);
+                }}
+              >
+                <Trash2 data-icon="inline-start" />
+                Delete remote data
+              </Button>
             </div>
           </div>
           {byobStatus?.pendingChanges ? (
@@ -395,7 +522,47 @@ export function ByobSyncSection({
                         <span className={`w-3.5 shrink-0 text-center font-semibold ${changeKindColorClass(change.kind)}`} title={changeKindLabel(change.kind)}>
                           {changeKindCode(change.kind)}
                         </span>
-                        <span className="truncate">{change.path}</span>
+                        <span className="min-w-0 flex-1 truncate" title={change.path}>{change.path}</span>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {change.kind !== 'deleted' ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              className="h-5 px-1.5 font-sans text-[10px]"
+                              disabled={busyAction !== null}
+                              title={`Push ${change.path} to Supabase`}
+                              onClick={() => void handleSyncSingleItem(change.path, 'file', 'push')}
+                            >
+                              <CloudUpload className="size-3" />
+                              Push
+                            </Button>
+                          ) : null}
+                          {change.kind !== 'added' ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              className="h-5 px-1.5 font-sans text-[10px] text-destructive hover:text-destructive"
+                              disabled={busyAction !== null}
+                              title={`Delete ${change.path} from Supabase`}
+                              onClick={() => {
+                                setAlsoDeleteLocal(false);
+                                setPendingDeleteItem({
+                                  path: change.path,
+                                  kind: 'file',
+                                  contentHash: '',
+                                  size: null,
+                                  updatedAt: null,
+                                  existsLocally: change.kind !== 'deleted',
+                                });
+                              }}
+                            >
+                              <Trash2 className="size-3" />
+                              Delete remote
+                            </Button>
+                          ) : null}
+                        </div>
                       </li>
                     ))}
                     {byobStatus.pendingChanges.changes.length > 20 ? (
@@ -459,7 +626,131 @@ export function ByobSyncSection({
               </div>
             );
           })() : null}
+          {remoteInventory ? (() => {
+            const needle = remoteFilter.trim().toLowerCase();
+            const filtered = needle === ''
+              ? remoteInventory.items
+              : remoteInventory.items.filter((item) => item.path.toLowerCase().includes(needle));
+            return (
+              <div className="space-y-2 rounded-md border bg-muted/20 p-3 text-xs" aria-label="Supabase remote data">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium">
+                    Supabase workspace <code>{remoteInventory.workspaceId}</code> · {remoteInventory.fileCount} files · {remoteInventory.binaryCount} attachments
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <Button type="button" variant="outline" size="xs" disabled={busyAction !== null} onClick={() => void handleLoadRemoteInventory()}>
+                      Refresh
+                    </Button>
+                    <Button type="button" variant="ghost" size="xs" onClick={() => setRemoteInventory(null)}>
+                      Close
+                    </Button>
+                  </div>
+                </div>
+                {remoteInventory.items.length > 0 ? (
+                  <Input
+                    value={remoteFilter}
+                    onChange={(event) => setRemoteFilter(event.target.value)}
+                    placeholder="Filter remote paths…"
+                    aria-label="Filter remote paths"
+                    className="h-7 font-mono text-[11px]"
+                  />
+                ) : null}
+                {filtered.length === 0 ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    {remoteInventory.items.length === 0
+                      ? 'No synced files or attachments are stored in Supabase for this workspace.'
+                      : 'No remote items match that filter.'}
+                  </p>
+                ) : (
+                  <div className="max-h-72 overflow-auto rounded border bg-background">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead className="h-8 text-[11px]">Path</TableHead>
+                          <TableHead className="h-8 w-24 text-[11px]">Type</TableHead>
+                          <TableHead className="h-8 w-24 text-[11px]">Local</TableHead>
+                          <TableHead className="h-8 w-36 text-right text-[11px]">Actions</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {filtered.slice(0, 100).map((item) => (
+                          <TableRow key={`${item.kind}:${item.path}`}>
+                            <TableCell className="max-w-[260px] truncate py-1.5 font-mono text-[11px]" title={item.path}>
+                              {item.path}
+                            </TableCell>
+                            <TableCell className="py-1.5">
+                              <Badge variant="outline" className="text-[10px]">
+                                {item.kind === 'binary' ? 'Attachment' : 'File'}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="py-1.5 text-[11px] text-muted-foreground">
+                              {item.existsLocally ? 'Present' : 'Remote only'}
+                            </TableCell>
+                            <TableCell className="py-1.5 text-right">
+                              <div className="inline-flex items-center justify-end gap-0.5">
+                                {item.existsLocally ? (
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="xs"
+                                    disabled={busyAction !== null}
+                                    aria-label={`Push ${item.path} to Supabase`}
+                                    title={`Push local ${item.path} to Supabase`}
+                                    onClick={() => void handleSyncSingleItem(item.path, item.kind, 'push')}
+                                  >
+                                    <CloudUpload className="size-3.5" />
+                                  </Button>
+                                ) : null}
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="xs"
+                                  disabled={busyAction !== null}
+                                  aria-label={`Pull ${item.path} from Supabase`}
+                                  title={`Pull ${item.path} from Supabase`}
+                                  onClick={() => void handleSyncSingleItem(item.path, item.kind, 'pull')}
+                                >
+                                  <CloudDownload className="size-3.5" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="xs"
+                                  className="text-destructive hover:text-destructive"
+                                  disabled={busyAction !== null}
+                                  aria-label={`Delete ${item.path} from Supabase`}
+                                  title={`Delete ${item.path} from Supabase`}
+                                  onClick={() => {
+                                    setAlsoDeleteLocal(false);
+                                    setPendingDeleteItem(item);
+                                  }}
+                                >
+                                  <Trash2 className="size-3.5" />
+                                </Button>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                    {filtered.length > 100 ? (
+                      <p className="border-t px-3 py-1.5 text-[11px] text-muted-foreground">
+                        Showing first 100 of {filtered.length} items. Narrow the filter to see others.
+                      </p>
+                    ) : null}
+                  </div>
+                )}
+              </div>
+            );
+          })() : null}
         </>
+      ) : null}
+
+      {deleteNotice !== null ? (
+        <div role="status" className="flex items-start gap-2 rounded-md border border-success/30 bg-success/5 px-2.5 py-2 text-xs text-foreground">
+          <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-success" />
+          <span>{deleteNotice}</span>
+        </div>
       ) : null}
 
       {error !== null ? (
@@ -527,6 +818,97 @@ export function ByobSyncSection({
           ) : null}
         </div>
       ) : null}
+
+      <AlertDialog
+        open={pendingDeleteItem !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingDeleteItem(null);
+            setAlsoDeleteLocal(false);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete item from Supabase?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently removes <code className="font-mono text-xs">{pendingDeleteItem?.path}</code> from your Supabase workspace.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {pendingDeleteItem?.existsLocally ? (
+            <label className="flex items-center gap-2 text-xs">
+              <Checkbox
+                checked={alsoDeleteLocal}
+                onCheckedChange={(checked) => setAlsoDeleteLocal(checked === true)}
+              />
+              <span>Also delete the local file from this vault</span>
+            </label>
+          ) : null}
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => void handleConfirmDeleteRemoteItem()}
+            >
+              Delete from Supabase
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={purgeDialogOpen}
+        onOpenChange={(open) => {
+          setPurgeDialogOpen(open);
+          if (!open) {
+            setPurgeConfirmText('');
+            setPurgeDisconnect(false);
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete all synced data from Supabase?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently deletes all synced files, structured tables, and attachments for workspace{' '}
+              <code className="font-mono text-xs">{byobStatus?.config?.workspaceId ?? workspaceId}</code> in Supabase.
+              Your local vault files on disk will not be deleted.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="space-y-3">
+            <div className="grid gap-1.5">
+              <label className="text-xs font-medium" htmlFor="byob-purge-confirm">
+                Type <code className="font-mono">{byobStatus?.config?.workspaceId ?? workspaceId}</code> to confirm
+              </label>
+              <Input
+                id="byob-purge-confirm"
+                value={purgeConfirmText}
+                onChange={(event) => setPurgeConfirmText(event.target.value)}
+                placeholder={byobStatus?.config?.workspaceId ?? workspaceId}
+                spellCheck={false}
+                className="h-8 font-mono text-xs"
+              />
+            </div>
+            <label className="flex items-center gap-2 text-xs">
+              <Checkbox
+                checked={purgeDisconnect}
+                onCheckedChange={(checked) => setPurgeDisconnect(checked === true)}
+              />
+              <span>Also disconnect this vault from Supabase after wiping</span>
+            </label>
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={purgeConfirmText.trim() !== (byobStatus?.config?.workspaceId ?? workspaceId).trim()}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={() => void handleConfirmPurgeWorkspace()}
+            >
+              Wipe remote workspace
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

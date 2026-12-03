@@ -6,6 +6,7 @@ import type { DatabaseDefinition } from '../database/schema.js';
 import { readPageIcon } from '../ui-server/page-icon.js';
 import { writeFileAtomic } from './fs/atomic.js';
 import { LocalFsProvider } from './fs/local-provider.js';
+import { isInsideRoot } from './fs/safe-path.js';
 import { FileSystemVault } from './fs/vault.js';
 import { StorageError } from './errors.js';
 import type { FileMeta } from './provider.js';
@@ -14,6 +15,7 @@ import {
   SupabaseStorageProvider,
   type StructuredSupabaseSnapshot,
   type StructuredSupabaseSyncCounts,
+  type SupabaseWorkspacePurgeResult,
 } from './supabase-provider.js';
 
 const CONFIG_FORMAT = 'nodus-byob-sync-config';
@@ -103,6 +105,54 @@ export interface ByobRemoteCheck {
   behind: ByobRemoteDiffEntry[];
   conflicts: ByobRemoteDiffEntry[];
   unchanged: number;
+}
+
+export interface ByobRemoteItem {
+  path: string;
+  kind: 'file' | 'binary';
+  contentHash: string;
+  size: number | null;
+  updatedAt: string | null;
+  existsLocally: boolean;
+}
+
+export interface ByobRemoteInventory {
+  workspaceId: string;
+  fetchedAt: string;
+  items: ByobRemoteItem[];
+  fileCount: number;
+  binaryCount: number;
+}
+
+export interface ByobDeleteRemoteItemInput {
+  path: string;
+  kind: 'file' | 'binary';
+  alsoDeleteLocal?: boolean;
+}
+
+export interface ByobDeleteRemoteItemResult {
+  path: string;
+  kind: 'file' | 'binary';
+  deletedRemote: boolean;
+  deletedLocal: boolean;
+}
+
+export interface ByobPurgeWorkspaceResult extends SupabaseWorkspacePurgeResult {
+  disconnected: boolean;
+}
+
+export interface ByobSyncItemInput {
+  path: string;
+  kind?: 'file' | 'binary';
+  mode: 'push' | 'pull';
+}
+
+export interface ByobSyncItemResult {
+  path: string;
+  kind: 'file' | 'binary';
+  mode: 'push' | 'pull';
+  syncedAt: string;
+  contentHash: string;
 }
 
 const REMOTE_PREVIEW_CHARS = 700;
@@ -862,4 +912,285 @@ function classifyRemoteDiff(
 
 function truncatePreview(value: string): string {
   return value.length > REMOTE_PREVIEW_CHARS ? `${value.slice(0, REMOTE_PREVIEW_CHARS)}…` : value;
+}
+
+async function resolveProvider(
+  vaultRoot: string,
+  options?: { fetchImpl?: typeof fetch; provider?: SupabaseStorageProvider },
+): Promise<SupabaseStorageProvider> {
+  if (options?.provider) return options.provider;
+  const config = await readByobConfig(vaultRoot);
+  if (!config || !config.enabled) {
+    throw new StorageError('INVALID_INPUT', 'BYOB Supabase sync is not configured or is disabled.');
+  }
+  return new SupabaseStorageProvider({
+    supabaseUrl: config.supabaseUrl,
+    anonKey: config.anonKey,
+    workspaceId: config.workspaceId,
+    fetchImpl: options?.fetchImpl,
+  });
+}
+
+function assertValidRemoteItemPath(path: string): string {
+  if (
+    typeof path !== 'string' ||
+    path.length === 0 ||
+    path.length > 512 ||
+    path.startsWith('/') ||
+    path.endsWith('/') ||
+    path.includes('\\') ||
+    /[\u0000-\u001f\u007f]/.test(path) ||
+    path.split('/').some((segment) => segment === '' || segment === '.' || segment === '..')
+  ) {
+    throw new StorageError('UNSAFE_PATH', `Path "${String(path)}" is not a valid vault-relative path.`);
+  }
+  return path;
+}
+
+/**
+ * Lists all synced files and binary attachments currently stored in Supabase
+ * for the active workspace, annotated with whether each exists locally.
+ */
+export async function listByobRemoteItems(
+  vaultRoot: string,
+  options?: { fetchImpl?: typeof fetch; provider?: SupabaseStorageProvider },
+): Promise<ByobRemoteInventory> {
+  const provider = await resolveProvider(vaultRoot, options);
+  const local = await LocalFsProvider.open(vaultRoot);
+  const [localText, localBinaries, remoteList] = await Promise.all([
+    collectLocalTextMap(local),
+    collectLocalBinaryMap(vaultRoot),
+    provider.listFiles(),
+  ]);
+
+  const items: ByobRemoteItem[] = [];
+  let fileCount = 0;
+  let binaryCount = 0;
+
+  for (const file of remoteList) {
+    if (!isSyncableTextPath(file.path)) continue;
+    fileCount += 1;
+    items.push({
+      path: file.path,
+      kind: 'file',
+      contentHash: file.contentHash,
+      size: file.size,
+      updatedAt: file.updatedAt,
+      existsLocally: localText.has(file.path),
+    });
+  }
+
+  const manifestMeta = remoteList.find((item) => item.path === ATTACHMENTS_MANIFEST_PATH);
+  const remoteManifest = manifestMeta
+    ? parseAttachmentsManifest(await provider.readFile(ATTACHMENTS_MANIFEST_PATH))
+    : {};
+  for (const [path, contentHash] of Object.entries(remoteManifest)) {
+    binaryCount += 1;
+    items.push({
+      path,
+      kind: 'binary',
+      contentHash,
+      size: null,
+      updatedAt: manifestMeta?.updatedAt ?? null,
+      existsLocally: localBinaries.has(path),
+    });
+  }
+
+  items.sort((a, b) => a.path.localeCompare(b.path));
+  return {
+    workspaceId: provider.workspaceId,
+    fetchedAt: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
+    items,
+    fileCount,
+    binaryCount,
+  };
+}
+
+/**
+ * Deletes a single synced file or binary attachment from Supabase (updating
+ * remote structured tables / attachments manifest and local sync state), and
+ * optionally deletes the matching local vault file as well.
+ */
+export async function deleteByobRemoteItem(
+  vaultRoot: string,
+  input: ByobDeleteRemoteItemInput,
+  options?: { fetchImpl?: typeof fetch; provider?: SupabaseStorageProvider },
+): Promise<ByobDeleteRemoteItemResult> {
+  const path = assertValidRemoteItemPath(input.path);
+  const provider = await resolveProvider(vaultRoot, options);
+  const state = await readByobSyncState(vaultRoot);
+  let deletedLocal = false;
+
+  if (input.kind === 'file') {
+    if (!isSyncableTextPath(path)) {
+      throw new StorageError('UNSAFE_PATH', `"${path}" is not a syncable text path.`);
+    }
+    await provider.deleteFile(path);
+    if (path.startsWith('notes/') && /\.(md|markdown)$/i.test(path)) {
+      await provider.deleteStructuredNoteByPath(path);
+    }
+    delete state.files[path];
+    await writeByobSyncState(vaultRoot, state);
+
+    if (input.alsoDeleteLocal) {
+      const local = await LocalFsProvider.open(vaultRoot);
+      try {
+        await local.deleteFile(path);
+        deletedLocal = true;
+      } catch (error) {
+        if (!(error instanceof StorageError && error.code === 'NOT_FOUND')) throw error;
+      }
+    }
+  } else {
+    await provider.deleteAttachment(path);
+    const remoteList = await provider.listFiles();
+    const manifestMeta = remoteList.find((item) => item.path === ATTACHMENTS_MANIFEST_PATH);
+    if (manifestMeta) {
+      const manifest = parseAttachmentsManifest(await provider.readFile(ATTACHMENTS_MANIFEST_PATH));
+      if (path in manifest) {
+        delete manifest[path];
+        if (Object.keys(manifest).length === 0) {
+          await provider.deleteFile(ATTACHMENTS_MANIFEST_PATH);
+        } else {
+          await provider.writeFile(ATTACHMENTS_MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`);
+        }
+      }
+    }
+    if (state.binaries) delete state.binaries[path];
+    await writeByobSyncState(vaultRoot, state);
+
+    if (input.alsoDeleteLocal) {
+      const absolute = join(vaultRoot, ...path.split('/'));
+      if (!(await isInsideRoot(vaultRoot, absolute))) {
+        throw new StorageError('UNSAFE_PATH', `"${path}" must stay inside the vault.`);
+      }
+      try {
+        await unlink(absolute);
+        deletedLocal = true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+    }
+  }
+
+  return {
+    path,
+    kind: input.kind,
+    deletedRemote: true,
+    deletedLocal,
+  };
+}
+
+/**
+ * Permanently wipes all synced data for the configured workspace in Supabase
+ * (files, structured tables, and storage bucket objects), resets local sync
+ * tracking state, and optionally disconnects the local BYOB config.
+ */
+export async function purgeByobRemoteWorkspace(
+  vaultRoot: string,
+  input?: { disconnect?: boolean },
+  options?: { fetchImpl?: typeof fetch; provider?: SupabaseStorageProvider },
+): Promise<ByobPurgeWorkspaceResult> {
+  const provider = await resolveProvider(vaultRoot, options);
+  const state = await readByobSyncState(vaultRoot);
+
+  const knownAttachments = new Set<string>(Object.keys(state.binaries ?? {}));
+  try {
+    const manifestRaw = await provider.readFile(ATTACHMENTS_MANIFEST_PATH);
+    for (const path of Object.keys(parseAttachmentsManifest(manifestRaw))) {
+      knownAttachments.add(path);
+    }
+  } catch {
+    // Manifest may not exist yet; provider.purgeWorkspace also lists the bucket directly.
+  }
+
+  const purgeResult = await provider.purgeWorkspace([...knownAttachments]);
+  const disconnected = Boolean(input?.disconnect);
+  if (disconnected) {
+    await deleteByobConfig(vaultRoot);
+  } else {
+    await writeByobSyncState(vaultRoot, { lastSyncAt: null, files: {}, binaries: {} });
+  }
+
+  return {
+    ...purgeResult,
+    disconnected,
+  };
+}
+
+/**
+ * Pushes or pulls a single file or binary attachment between the local vault
+ * and Supabase, updating only that path in `.nodus/byob-sync-state.json`.
+ */
+export async function syncByobItem(
+  vaultRoot: string,
+  input: ByobSyncItemInput,
+  options?: { fetchImpl?: typeof fetch; provider?: SupabaseStorageProvider },
+): Promise<ByobSyncItemResult> {
+  const path = assertValidRemoteItemPath(input.path);
+  const kind = input.kind ?? 'file';
+  const mode = input.mode;
+  const provider = await resolveProvider(vaultRoot, options);
+  const state = await readByobSyncState(vaultRoot);
+  const syncedAt = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  let contentHash: string;
+
+  if (kind === 'file') {
+    if (!isSyncableTextPath(path)) {
+      throw new StorageError('UNSAFE_PATH', `"${path}" is not a syncable text path.`);
+    }
+    const local = await LocalFsProvider.open(vaultRoot);
+    if (mode === 'push') {
+      const content = await local.readFile(path);
+      const meta = await provider.writeFile(path, content);
+      contentHash = meta.contentHash;
+      if (typeof provider.syncStructuredSnapshot === 'function') {
+        const structured = await buildStructuredSnapshot(vaultRoot, syncedAt);
+        await provider.syncStructuredSnapshot(structured);
+      }
+    } else {
+      const content = await provider.readFile(path);
+      const meta = await local.writeFile(path, content);
+      contentHash = meta.contentHash;
+    }
+    state.files[path] = { localHash: contentHash, remoteHash: contentHash };
+    state.lastSyncAt = syncedAt;
+    await writeByobSyncState(vaultRoot, state);
+  } else {
+    const absolute = join(vaultRoot, ...path.split('/'));
+    if (!(await isInsideRoot(vaultRoot, absolute))) {
+      throw new StorageError('UNSAFE_PATH', `"${path}" must stay inside the vault.`);
+    }
+    if (mode === 'push') {
+      const bytes = await readFile(absolute);
+      contentHash = createHash('sha256').update(bytes).digest('hex');
+      await provider.uploadAttachment(path, bytes);
+      const remoteList = await provider.listFiles();
+      const manifestMeta = remoteList.find((item) => item.path === ATTACHMENTS_MANIFEST_PATH);
+      const manifest = manifestMeta
+        ? parseAttachmentsManifest(await provider.readFile(ATTACHMENTS_MANIFEST_PATH))
+        : {};
+      manifest[path] = contentHash;
+      await provider.writeFile(ATTACHMENTS_MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`);
+    } else {
+      const bytes = await provider.downloadAttachment(path);
+      contentHash = createHash('sha256').update(bytes).digest('hex');
+      await mkdir(join(absolute, '..'), { recursive: true });
+      await writeFileAtomic(absolute, bytes);
+    }
+    state.binaries = {
+      ...(state.binaries ?? {}),
+      [path]: { localHash: contentHash, remoteHash: contentHash },
+    };
+    state.lastSyncAt = syncedAt;
+    await writeByobSyncState(vaultRoot, state);
+  }
+
+  return {
+    path,
+    kind,
+    mode,
+    syncedAt,
+    contentHash,
+  };
 }
