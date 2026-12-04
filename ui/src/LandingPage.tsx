@@ -1051,7 +1051,7 @@ function DownloadSection() {
           <article className="nl-get-card nl-get-card--ink" data-reveal>
             <div className="nl-get-top">
               <span className="nl-get-icon"><Laptop className="size-4" aria-hidden="true" /></span>
-              <Badge variant="outline" className="nl-get-tag">macOS &amp; Windows · v0.1.0</Badge>
+              <Badge variant="outline" className="nl-get-tag">macOS &amp; Windows · v0.1.1</Badge>
             </div>
             <h3 className="nl-get-title">Desktop app</h3>
             <p className="nl-get-copy">

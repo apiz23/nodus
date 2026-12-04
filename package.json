@@ -1,6 +1,6 @@
 {
   "name": "nodus",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local-first, Markdown-native knowledge workspace: portable notes, typed databases, local storage, and a local React UI.",
   "author": "Nodus",
   "license": "Apache-2.0",
