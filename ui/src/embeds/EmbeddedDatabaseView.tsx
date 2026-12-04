@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
-import { Database, Plus, RefreshCw, TriangleAlert } from 'lucide-react';
+import { Code2, Database, MoreHorizontal, Plus, RefreshCw, SlidersHorizontal, Trash2, TriangleAlert } from 'lucide-react';
 import type { DatabaseView } from '../../../src/database/database-view';
 import type { Property } from '../../../src/database/schema';
 import type { LinkableNote } from '../../../src/links/wikilink';
@@ -17,6 +17,13 @@ import { formatPropertyValue } from '@/property-value-format';
 import { CalendarView, GalleryView, KanbanView, ListView } from '@/DatabaseLayouts';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { api } from '../api';
 import { NotionTableView, formatNotionCell } from '@/database/NotionTableView';
 import { findEmbeddedView, resolveInlineEmbedFilters, type NodusViewSpec } from './nodusView';
@@ -26,6 +33,9 @@ import { viewDataService } from './viewDataService';
 
 const NotePeekSheet = lazy(() =>
   import('../NotePeekSheet').then((module) => ({ default: module.NotePeekSheet })),
+);
+const EmbedViewDialog = lazy(() =>
+  import('../editor/EmbedViewDialog').then((module) => ({ default: module.EmbedViewDialog })),
 );
 
 type LoadState =
@@ -47,6 +57,9 @@ interface Props {
   onOpenNote: (id: string) => void;
   vaultIdentity?: string;
   notes?: readonly LinkableNote[];
+  onConfigure?: (nextDirective: string) => void;
+  onEditSource?: () => void;
+  onRemove?: () => void;
 }
 
 function messageOf(reason: unknown): string {
@@ -161,11 +174,12 @@ export function EmbeddedBody({ layout, rows, properties, allProperties, height, 
   }
 }
 
-export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '', notes = [] }: Props) {
+export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '', notes = [], onConfigure, onEditSource, onRemove }: Props) {
   const [reload, setReload] = useState(0);
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [openMode, setOpenMode] = useDatabaseOpenMode();
   const [peekState, setPeekState] = useState<{ noteId: string; mode: PeekContainerMode } | null>(null);
+  const [configureOpen, setConfigureOpen] = useState(false);
   const [creatingRow, setCreatingRow] = useState(false);
   const [rowError, setRowError] = useState<string | null>(null);
 
@@ -285,12 +299,24 @@ export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '', notes = [
         <p className="flex items-center gap-2 font-medium text-destructive"><TriangleAlert className="size-4" aria-hidden="true" />{state.message}</p>
         {state.detail === null ? null : <p className="mt-1 text-xs text-muted-foreground">{state.detail}</p>}
         <p className="mt-1 font-mono text-[11px] text-muted-foreground">{specLabel}</p>
-        <Button variant="outline" size="xs" className="mt-2 gap-1.5" onClick={() => {
-          viewDataService.invalidateDatabase(spec.databaseId);
-          setReload((value) => value + 1);
-        }}>
-          <RefreshCw className="size-3" aria-hidden="true" />Retry
-        </Button>
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <Button variant="outline" size="xs" className="gap-1.5" onClick={() => {
+            viewDataService.invalidateDatabase(spec.databaseId);
+            setReload((value) => value + 1);
+          }}>
+            <RefreshCw className="size-3" aria-hidden="true" />Retry
+          </Button>
+          {onEditSource ? (
+            <Button variant="ghost" size="xs" className="gap-1.5" onClick={onEditSource}>
+              <Code2 className="size-3" aria-hidden="true" />Edit source
+            </Button>
+          ) : null}
+          {onRemove ? (
+            <Button variant="ghost" size="xs" className="gap-1.5 text-destructive hover:text-destructive" onClick={onRemove}>
+              <Trash2 className="size-3" aria-hidden="true" />Remove
+            </Button>
+          ) : null}
+        </div>
       </div>
     );
   }
@@ -327,6 +353,42 @@ export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '', notes = [
             <Plus data-icon="inline-start" />
             {creatingRow ? 'Creating…' : 'New'}
           </Button>
+          {onConfigure || onEditSource || onRemove ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={`Embedded view options for ${state.databaseName}`}
+                  title="Embedded view options"
+                >
+                  <MoreHorizontal className="size-3.5" aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-48">
+                {onConfigure ? (
+                  <DropdownMenuItem onSelect={() => setConfigureOpen(true)}>
+                    <SlidersHorizontal />
+                    Change view &amp; filters
+                  </DropdownMenuItem>
+                ) : null}
+                {onEditSource ? (
+                  <DropdownMenuItem onSelect={onEditSource}>
+                    <Code2 />
+                    Edit source
+                  </DropdownMenuItem>
+                ) : null}
+                {(onConfigure || onEditSource) && onRemove ? <DropdownMenuSeparator /> : null}
+                {onRemove ? (
+                  <DropdownMenuItem variant="destructive" onSelect={onRemove}>
+                    <Trash2 />
+                    Remove embed
+                  </DropdownMenuItem>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
         </div>
       </header>
       {rowError === null ? null : (
@@ -364,18 +426,57 @@ export function NodusViewEmbed({ spec, onOpenNote, vaultIdentity = '', notes = [
           />
         </Suspense>
       ) : null}
+      {configureOpen && onConfigure ? (
+        <Suspense fallback={null}>
+          <EmbedViewDialog
+            open={configureOpen}
+            onOpenChange={setConfigureOpen}
+            initialSpec={spec}
+            title="Configure embedded view"
+            submitLabel="Update view"
+            onInsert={(nextDirective) => {
+              onConfigure(nextDirective);
+              return true;
+            }}
+          />
+        </Suspense>
+      ) : null}
     </section>
   );
 }
 
 /** Malformed directive: keep the note readable and show what to fix. */
-export function NodusViewEmbedError({ message, source }: { message: string; source: string }) {
+export function NodusViewEmbedError({
+  message,
+  source,
+  onEditSource,
+  onRemove,
+}: {
+  message: string;
+  source: string;
+  onEditSource?: () => void;
+  onRemove?: () => void;
+}) {
   return (
     <div role="alert" data-testid="nodus-view-embed-invalid" className="my-5 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-3 text-sm">
       <p className="flex items-center gap-2 font-medium text-destructive"><TriangleAlert className="size-4" aria-hidden="true" />Invalid nodus-view directive</p>
       <p className="mt-1 text-xs text-muted-foreground">{message}</p>
       <pre className="mt-2 overflow-x-auto rounded bg-muted/60 p-2 font-mono text-[11px]">{source.trim() === '' ? '(empty)' : source.trim()}</pre>
       <p className="mt-1 text-[11px] text-muted-foreground">Expected: database: &lt;uuid&gt;, view: &lt;uuid&gt;, optional height: 160–1200.</p>
+      {onEditSource || onRemove ? (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          {onEditSource ? (
+            <Button type="button" variant="outline" size="xs" className="gap-1.5" onClick={onEditSource}>
+              <Code2 className="size-3" aria-hidden="true" />Edit source
+            </Button>
+          ) : null}
+          {onRemove ? (
+            <Button type="button" variant="ghost" size="xs" className="gap-1.5 text-destructive hover:text-destructive" onClick={onRemove}>
+              <Trash2 className="size-3" aria-hidden="true" />Remove
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }

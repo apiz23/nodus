@@ -13,7 +13,17 @@ import { isDerivedProperty } from '../../src/database/schema';
 import type { RelationReference } from '../../src/database/relations';
 import { Suspense, lazy, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { AlertCircle, ArrowDownAZ, ArrowUpAZ, Check, ChevronDown, ChevronRight, Code2, Columns3, Database, ListFilter, PanelRightOpen, Pencil, Plus, RefreshCw, RotateCcw, X } from 'lucide-react';
+import { AlertCircle, ArrowDownAZ, ArrowUpAZ, Check, ChevronDown, ChevronRight, Code2, Columns3, Database, ListFilter, PanelRightOpen, Pencil, Plus, RefreshCw, RotateCcw, Trash2, X } from 'lucide-react';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -585,6 +595,8 @@ export function DatabasesView({
   const [schemaRelationWarning, setSchemaRelationWarning] = useState<Array<{ name: string; count: number }> | null>(null);
   const [schemaNotice, setSchemaNotice] = useState<string | null>(null);
   const [schemaNoticeDatabaseId, setSchemaNoticeDatabaseId] = useState<string | null>(null);
+  const [deleteDbConfirmOpen, setDeleteDbConfirmOpen] = useState(false);
+  const [deletingDb, setDeletingDb] = useState(false);
   const [newPropertyIds, setNewPropertyIds] = useState<Set<string>>(() => new Set());
   const [sortField, setSortField] = useState<DatabaseSortField>('title');
   const [sortDirection, setSortDirection] = useState<DatabaseSortDirection>('asc');
@@ -1035,6 +1047,48 @@ export function DatabasesView({
     updateSchemaProperty(propertyIndex, {
       options: property.options.map((option, index) => index === optionIndex ? { ...option, name } : option),
     });
+  }
+
+  function removeSchemaProperty(index: number): void {
+    setSchemaRelationWarning(null);
+    setSchemaDraft((previous) => previous === null ? null : {
+      ...previous,
+      properties: previous.properties.filter((_, propertyIndex) => propertyIndex !== index),
+    });
+  }
+
+  function removeSchemaOption(propertyIndex: number, optionIndex: number): void {
+    const property = schemaDraft?.properties[propertyIndex];
+    if (property?.options === undefined) return;
+    updateSchemaProperty(propertyIndex, {
+      options: property.options.filter((_, index) => index !== optionIndex),
+    });
+  }
+
+  async function deleteSelectedDatabase(): Promise<void> {
+    if (selected === null || deletingDb) return;
+    setDeletingDb(true);
+    setSchemaError(null);
+    try {
+      await api.deleteDatabase(selected.id, selected.contentHash);
+      setDeleteDbConfirmOpen(false);
+      dismissSchemaEditor();
+      const remaining = databases.filter((item) => item.id !== selected.id);
+      if (remaining[0]) onSelect(remaining[0].id);
+      setRowData(null);
+      onRetry();
+      await onVaultUpdated?.();
+    } catch (reason) {
+      setDeleteDbConfirmOpen(false);
+      if (reason instanceof ApiError && reason.code === 'STALE_WRITE') {
+        setSchemaStale(true);
+        setSchemaError('This database changed on disk before deletion. Reload the schema and try again.');
+      } else {
+        setSchemaError(reason instanceof Error ? reason.message : 'Could not delete database.');
+      }
+    } finally {
+      setDeletingDb(false);
+    }
   }
 
   function relationValuesAtRisk(): Array<{ name: string; count: number }> {
@@ -1922,7 +1976,36 @@ export function DatabasesView({
                 ) : rowsError !== null ? (
                   <div className="my-4"><ErrorNotice message={rowsError} onRetry={() => setReloadVersion((value) => value + 1)} /></div>
                 ) : currentRowData === null ? null : viewConfiguration.type === 'kanban' && layoutProperty?.type === 'select' ? (
-                  <KanbanView rows={displayRows} property={layoutProperty} visibleProperties={visibleProperties} disabled={saving || stale || editing !== null} onOpen={openLayoutNote} onPeek={peekLayoutNote} onEdit={(row, property) => beginEditing(row.noteId, property, row.values[property.id])} formatValue={formatPropertyValue} renderValue={(row, property) => property.type === 'relation' ? renderRelatedValue(row, property) : property.type === 'formula' ? <FormulaValueDisplay row={row} property={property} /> : formatRowPropertyValue(row, property)} />
+                  <KanbanView
+                    rows={displayRows}
+                    property={layoutProperty}
+                    visibleProperties={visibleProperties}
+                    disabled={saving || stale || editing !== null}
+                    onOpen={openLayoutNote}
+                    onPeek={peekLayoutNote}
+                    onEdit={(row, property) => beginEditing(row.noteId, property, row.values[property.id])}
+                    onMoveCard={async (row, targetOptionId) => {
+                      if (selected === null) return;
+                      setSaving(true);
+                      setActionError(null);
+                      try {
+                        await api.setNoteProperty(row.noteId, {
+                          databaseId: selected.id,
+                          propertyId: layoutProperty.id,
+                          ...(targetOptionId === null ? { remove: true as const } : { value: targetOptionId }),
+                          baseHash: row.contentHash,
+                        });
+                        setReloadVersion((value) => value + 1);
+                        onVaultUpdated?.();
+                      } catch (reason) {
+                        setActionError(reason instanceof Error ? reason.message : 'Could not move card.');
+                      } finally {
+                        setSaving(false);
+                      }
+                    }}
+                    formatValue={formatPropertyValue}
+                    renderValue={(row, property) => property.type === 'relation' ? renderRelatedValue(row, property) : property.type === 'formula' ? <FormulaValueDisplay row={row} property={property} /> : formatRowPropertyValue(row, property)}
+                  />
                 ) : viewConfiguration.type === 'list' ? (
                   <ListView key={`${savedPresentation?.id ?? 'draft'}:${groupProperty?.id ?? 'ungrouped'}`} rows={displayRows} groupProperty={groupProperty} visibleProperties={visibleProperties} disabled={saving || stale || editing !== null} onOpen={openLayoutNote} onPeek={peekLayoutNote} onEdit={(row, property) => beginEditing(row.noteId, property, row.values[property.id])} formatValue={formatPropertyValue} renderValue={(row, property) => property.type === 'relation' ? renderRelatedValue(row, property) : property.type === 'formula' ? <FormulaValueDisplay row={row} property={property} /> : formatRowPropertyValue(row, property)} />
                 ) : viewConfiguration.type === 'calendar' && layoutProperty?.type === 'date' ? (
@@ -2077,7 +2160,7 @@ export function DatabasesView({
                 <SheetHeader>
                   <SheetTitle>{schemaCreating ? 'New database schema' : 'Edit database schema'}</SheetTitle>
                   <SheetDescription>
-                    Schema edits never rewrite note values. Property IDs stay fixed; existing property types and options can be renamed but not removed. Adding fields does not change note membership.
+                    Schema edits never rewrite or delete your Markdown notes. You can rename, change types, or remove properties and options; existing values in notes stay safely preserved on disk.
                   </SheetDescription>
                 </SheetHeader>
 
@@ -2102,7 +2185,21 @@ export function DatabasesView({
                       ) : null}
                       {schemaDraft.properties.map((property, index) => (
                         <fieldset key={property.id} className="flex min-w-0 flex-col gap-3 rounded-md border p-3">
-                          <legend className="px-1 text-xs font-medium">Property {index + 1}</legend>
+                          <div className="flex items-center justify-between gap-2">
+                            <legend className="px-1 text-xs font-medium">Property {index + 1}</legend>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="xs"
+                              className="h-6 gap-1 text-muted-foreground hover:text-destructive"
+                              disabled={schemaSaving}
+                              aria-label={`Remove property ${property.name || index + 1}`}
+                              onClick={() => removeSchemaProperty(index)}
+                            >
+                              <Trash2 className="size-3" aria-hidden="true" />
+                              Remove
+                            </Button>
+                          </div>
                           <div className="grid gap-3 sm:grid-cols-2">
                             <label className="flex min-w-0 flex-col gap-1 text-xs font-medium">
                               Property name
@@ -2115,24 +2212,18 @@ export function DatabasesView({
                             </label>
                             <div className="flex flex-col gap-1 text-xs font-medium">
                               Property type
-                              {schemaCreating || newPropertyIds.has(property.id) ? (
-                                <Select
-                                  value={property.type}
-                                  disabled={schemaSaving}
-                                  onValueChange={(type) => changeSchemaPropertyType(index, type as PropertyType)}
-                                >
-                                  <SelectTrigger className="w-full" aria-label={`Property ${index + 1} type`}>
-                                    <SelectValue />
-                                  </SelectTrigger>
-                                  <SelectContent>
-                                    {PROPERTY_TYPES.map((type) => <SelectItem key={type} value={type}>{propertyTypeLabel(type)}</SelectItem>)}
-                                  </SelectContent>
-                                </Select>
-                              ) : (
-                                <p className="rounded-md border px-2.5 py-1.5 font-normal text-muted-foreground">
-                                  {propertyTypeLabel(property.type)} · type and property ID are stable
-                                </p>
-                              )}
+                              <Select
+                                value={property.type}
+                                disabled={schemaSaving}
+                                onValueChange={(type) => changeSchemaPropertyType(index, type as PropertyType)}
+                              >
+                                <SelectTrigger className="w-full" aria-label={`Property ${index + 1} type`}>
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {PROPERTY_TYPES.map((type) => <SelectItem key={type} value={type}>{propertyTypeLabel(type)}</SelectItem>)}
+                                </SelectContent>
+                              </Select>
                             </div>
                           </div>
                           <RelationSchemaFields property={property} database={schemaDraft} databases={databases} onChange={(update) => updateSchemaProperty(index, update)} />
@@ -2149,15 +2240,28 @@ export function DatabasesView({
                             <div className="flex flex-col gap-2">
                               <div className="text-xs font-medium">Options <span className="font-normal text-muted-foreground">(option IDs are stable)</span></div>
                               {property.options?.length ? property.options.map((option, optionIndex) => (
-                                <label key={option.id} className="flex max-w-xl flex-col gap-1 text-xs text-muted-foreground">
-                                  Option {optionIndex + 1}
-                                  <Input
-                                    aria-label={`${property.name || `Property ${index + 1}`} option ${optionIndex + 1}`}
-                                    aria-required="true"
-                                    value={option.name}
-                                    onChange={(event) => updateSchemaOption(index, optionIndex, event.currentTarget.value)}
-                                  />
-                                </label>
+                                <div key={option.id} className="flex max-w-xl items-end gap-1.5">
+                                  <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs text-muted-foreground">
+                                    Option {optionIndex + 1}
+                                    <Input
+                                      aria-label={`${property.name || `Property ${index + 1}`} option ${optionIndex + 1}`}
+                                      aria-required="true"
+                                      value={option.name}
+                                      onChange={(event) => updateSchemaOption(index, optionIndex, event.currentTarget.value)}
+                                    />
+                                  </label>
+                                  <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    className="shrink-0 text-muted-foreground hover:text-destructive"
+                                    disabled={schemaSaving}
+                                    aria-label={`Remove option ${option.name || optionIndex + 1}`}
+                                    onClick={() => removeSchemaOption(index, optionIndex)}
+                                  >
+                                    <X className="size-3.5" aria-hidden="true" />
+                                  </Button>
+                                </div>
                               )) : (
                                 <p className="text-[11px] text-muted-foreground">No options defined. Add one before saving.</p>
                               )}
@@ -2205,7 +2309,20 @@ export function DatabasesView({
                   </div> : null}
                   <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
                     <div className="flex flex-wrap gap-2">
-                      <Button type="button" size="sm" variant="outline" onClick={closeSchemaEditor} disabled={schemaSaving}>Cancel</Button>
+                      <Button type="button" size="sm" variant="outline" onClick={closeSchemaEditor} disabled={schemaSaving || deletingDb}>Cancel</Button>
+                      {!schemaCreating && selected !== null ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          onClick={() => setDeleteDbConfirmOpen(true)}
+                          disabled={schemaSaving || deletingDb || schemaStale}
+                        >
+                          <Trash2 data-icon="inline-start" />
+                          Delete database
+                        </Button>
+                      ) : null}
                       {schemaStale ? (
                         <Button type="button" size="sm" variant="outline" onClick={closeSchemaEditor}>Discard draft</Button>
                       ) : null}
@@ -2227,6 +2344,29 @@ export function DatabasesView({
               </SheetContent>
             </Sheet>
           ) : schemaNotice && schemaNoticeDatabaseId === selected?.id ? <p className="mx-auto mt-3 max-w-3xl text-xs text-muted-foreground" role="status">{schemaNotice}</p> : null}
+          <AlertDialog open={deleteDbConfirmOpen} onOpenChange={(open) => { if (!deletingDb) setDeleteDbConfirmOpen(open); }}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Delete “{selected?.name}”?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  This deletes the database definition file (<code className="font-mono text-xs">{selected?.path}</code>). Your Markdown notes and their frontmatter are never deleted.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={deletingDb}>Cancel</AlertDialogCancel>
+                <AlertDialogAction
+                  variant="destructive"
+                  disabled={deletingDb}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    void deleteSelectedDatabase();
+                  }}
+                >
+                  {deletingDb ? 'Deleting…' : 'Delete database'}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
         </div>
       </ScrollArea>
       {peekState !== null ? (

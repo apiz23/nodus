@@ -1,4 +1,4 @@
-import { syntaxTree } from '@codemirror/language';
+import { ensureSyntaxTree, syntaxTree } from '@codemirror/language';
 import { StateField, type EditorState, type Extension, type Range } from '@codemirror/state';
 import {
   Decoration,
@@ -364,7 +364,8 @@ function hasSelectionInside(state: EditorState, from: number, to: number): boole
 
 function buildTableDecorations(state: EditorState): DecorationSet {
   const ranges: Range<Decoration>[] = [];
-  syntaxTree(state).iterate({
+  const tree = ensureSyntaxTree(state, state.doc.length, 100) ?? syntaxTree(state);
+  tree.iterate({
     enter(node) {
       if (node.name !== 'Table') return;
       if (hasSelectionInside(state, node.from, node.to)) return false;
@@ -390,7 +391,11 @@ const liveTableField = StateField.define<DecorationSet>({
     return buildTableDecorations(state);
   },
   update(decorations, transaction) {
-    if (transaction.docChanged || transaction.selection) {
+    if (
+      transaction.docChanged ||
+      transaction.selection ||
+      syntaxTree(transaction.startState) !== syntaxTree(transaction.state)
+    ) {
       return buildTableDecorations(transaction.state);
     }
     return decorations;

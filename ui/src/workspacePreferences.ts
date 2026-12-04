@@ -266,6 +266,7 @@ export function nextEditorLayoutPreferences(
     editor: {
       ...preferences.editor,
       layout,
+      ...(layout === 'live' || layout === 'source' ? { mode: layout } : {}),
       ...(layout === 'split' ? { width: 'full' as const } : {}),
     },
   };

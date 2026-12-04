@@ -13,6 +13,7 @@ import { liveTable } from './liveTable.js';
 import { liveBlocks } from './liveBlocks.js';
 import { taskList } from './taskList.js';
 import { wikiLinks } from './wikiLinks.js';
+import { localImagePath } from './MarkdownPreview.js';
 
 const headingClass = new Map<string, string>([
   ['ATXHeading1', 'cm-heading cm-h1'],
@@ -47,6 +48,81 @@ class BulletWidget extends WidgetType {
   }
 }
 
+class HorizontalRuleWidget extends WidgetType {
+  eq(other: HorizontalRuleWidget): boolean {
+    return other instanceof HorizontalRuleWidget;
+  }
+
+  toDOM(): HTMLElement {
+    const hr = document.createElement('hr');
+    hr.className = 'cm-live-hr';
+    return hr;
+  }
+
+  ignoreEvent(): boolean {
+    return false;
+  }
+}
+
+class LiveImageWidget extends WidgetType {
+  constructor(
+    readonly src: string,
+    readonly alt: string,
+  ) {
+    super();
+  }
+
+  eq(other: LiveImageWidget): boolean {
+    return other instanceof LiveImageWidget && other.src === this.src && other.alt === this.alt;
+  }
+
+  toDOM(): HTMLElement {
+    const wrap = document.createElement('span');
+    wrap.className = 'cm-live-image';
+    const img = document.createElement('img');
+    img.src = this.src;
+    img.alt = this.alt;
+    img.loading = 'lazy';
+    wrap.appendChild(img);
+    return wrap;
+  }
+
+  ignoreEvent(): boolean {
+    return false;
+  }
+}
+
+class CalloutBadgeWidget extends WidgetType {
+  constructor(readonly kind: string) {
+    super();
+  }
+
+  eq(other: CalloutBadgeWidget): boolean {
+    return other instanceof CalloutBadgeWidget && other.kind === this.kind;
+  }
+
+  toDOM(): HTMLElement {
+    const badge = document.createElement('span');
+    badge.className = `cm-callout-badge cm-callout-badge-${this.kind}`;
+    badge.textContent = this.kind.charAt(0).toUpperCase() + this.kind.slice(1);
+    return badge;
+  }
+
+  ignoreEvent(): boolean {
+    return false;
+  }
+}
+
+const CALLOUT_HEADER_RE = /^(\s*>\s*)(\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\])/i;
+
+function resolveLiveImageSource(notePath: string | undefined, rawSource: string): string | null {
+  const trimmed = rawSource.trim();
+  if (/^https:\/\//i.test(trimmed)) return trimmed;
+  if (!notePath) return null;
+  const path = localImagePath(notePath, trimmed);
+  return path === null ? null : `/api/assets/image?path=${encodeURIComponent(path)}`;
+}
+
 function isSelected(view: EditorView, from: number, to: number): boolean {
   return view.state.selection.ranges.some((range) => range.to > from && range.from < to);
 }
@@ -78,7 +154,7 @@ function addBlockLines(
   }
 }
 
-function buildDecorations(view: EditorView): DecorationSet {
+function buildDecorations(view: EditorView, notePath?: string): DecorationSet {
   const ranges: Range<Decoration>[] = [];
   const lineClasses = new Map<number, string>();
 
@@ -88,6 +164,31 @@ function buildDecorations(view: EditorView): DecorationSet {
       to,
       enter(node) {
         const name = node.name;
+
+        if (name === 'HorizontalRule') {
+          if (!isSelected(view, node.from, node.to)) {
+            ranges.push(Decoration.replace({ widget: new HorizontalRuleWidget() }).range(node.from, node.to));
+          }
+          return false;
+        }
+
+        if (name === 'Image') {
+          if (isSelected(view, node.from, node.to)) return;
+          const urlNode = node.node.getChild('URL');
+          if (urlNode !== null) {
+            const rawUrl = view.state.doc.sliceString(urlNode.from, urlNode.to);
+            const resolved = resolveLiveImageSource(notePath, rawUrl);
+            if (resolved !== null) {
+              const rawText = view.state.doc.sliceString(node.from, node.to);
+              const altMatch = /^!\[([^\]]*)\]/.exec(rawText);
+              const alt = altMatch?.[1] ?? '';
+              ranges.push(
+                Decoration.replace({ widget: new LiveImageWidget(resolved, alt) }).range(node.from, node.to),
+              );
+              return false;
+            }
+          }
+        }
 
         if (name === 'StrongEmphasis') {
           ranges.push(strongMark.range(node.from, node.to));
@@ -161,7 +262,29 @@ function buildDecorations(view: EditorView): DecorationSet {
         }
 
         if (name === 'Blockquote') {
-          addBlockLines(view, ranges, lineClasses, node.from, node.to, 'cm-blockquote');
+          const firstLine = view.state.doc.lineAt(node.from);
+          const calloutMatch = CALLOUT_HEADER_RE.exec(firstLine.text);
+          if (calloutMatch !== null) {
+            const kind = calloutMatch[3]!.toLowerCase();
+            const firstLineNum = firstLine.number;
+            const lastLineNum = view.state.doc.lineAt(node.to).number;
+            for (let num = firstLineNum; num <= lastLineNum; num += 1) {
+              const line = view.state.doc.line(num);
+              const classes = [`cm-callout`, `cm-callout-${kind}`];
+              if (num === firstLineNum) classes.push('cm-callout-first');
+              if (num === lastLineNum) classes.push('cm-callout-last');
+              addLineClass(ranges, lineClasses, line.from, classes.join(' '));
+            }
+            const markerFrom = firstLine.from + calloutMatch[1]!.length;
+            const markerTo = markerFrom + calloutMatch[2]!.length;
+            if (!isSelected(view, markerFrom, markerTo)) {
+              ranges.push(
+                Decoration.replace({ widget: new CalloutBadgeWidget(kind) }).range(markerFrom, markerTo),
+              );
+            }
+          } else {
+            addBlockLines(view, ranges, lineClasses, node.from, node.to, 'cm-blockquote');
+          }
           return;
         }
 
@@ -186,8 +309,17 @@ function buildDecorations(view: EditorView): DecorationSet {
           return;
         }
 
+        if (name === 'HeaderMark') {
+          const line = view.state.doc.lineAt(node.from);
+          const trailingSpace =
+            node.to < line.to && view.state.doc.sliceString(node.to, node.to + 1) === ' ' ? 1 : 0;
+          if (!isSelected(view, node.from, node.to + trailingSpace)) {
+            ranges.push(hiddenMark.range(node.from, node.to + trailingSpace));
+          }
+          return;
+        }
+
         if (
-          name === 'HeaderMark' ||
           name === 'EmphasisMark' ||
           name === 'StrikethroughMark' ||
           name === 'QuoteMark' ||
@@ -207,13 +339,16 @@ function buildDecorations(view: EditorView): DecorationSet {
 class LiveMarkdownPlugin {
   decorations: DecorationSet = Decoration.none;
 
-  constructor(view: EditorView) {
-    this.decorations = buildDecorations(view);
+  constructor(
+    view: EditorView,
+    private readonly notePath?: string,
+  ) {
+    this.decorations = buildDecorations(view, this.notePath);
   }
 
   update(update: ViewUpdate): void {
     if (update.docChanged || update.viewportChanged || update.selectionSet) {
-      this.decorations = buildDecorations(update.view);
+      this.decorations = buildDecorations(update.view, this.notePath);
     }
   }
 }
@@ -222,13 +357,15 @@ export interface LiveMarkdownOptions {
   notes?: readonly LinkableNote[];
   onOpenNote?: (id: string) => void;
   vaultIdentity?: string;
+  notePath?: string;
 }
 
 export function liveMarkdown(options: LiveMarkdownOptions = {}): Extension {
   const extensions: Extension[] = [
-    ViewPlugin.fromClass(LiveMarkdownPlugin, {
-      decorations: (value) => value.decorations,
-    }),
+    ViewPlugin.define(
+      (view) => new LiveMarkdownPlugin(view, options.notePath),
+      { decorations: (value) => value.decorations },
+    ),
     taskList(),
     liveTable(),
     liveBlocks(options),
@@ -277,6 +414,39 @@ export function liveMarkdown(options: LiveMarkdownOptions = {}): Extension {
         color: 'var(--muted-foreground)',
         fontStyle: 'italic',
       },
+      '.cm-callout': {
+        borderLeft: '3px solid var(--primary)',
+        backgroundColor: 'color-mix(in oklab, var(--muted) 55%, transparent)',
+        paddingLeft: '0.95rem',
+        paddingRight: '0.75rem',
+      },
+      '.cm-callout-first': {
+        borderTopLeftRadius: '0.35rem',
+        borderTopRightRadius: '0.35rem',
+        paddingTop: '0.45rem',
+      },
+      '.cm-callout-last': {
+        borderBottomLeftRadius: '0.35rem',
+        borderBottomRightRadius: '0.35rem',
+        paddingBottom: '0.45rem',
+      },
+      '.cm-callout-tip': { borderLeftColor: 'var(--success)' },
+      '.cm-callout-warning': { borderLeftColor: '#d97706' },
+      '.cm-callout-caution': { borderLeftColor: 'var(--destructive)' },
+      '.cm-callout-important': { borderLeftColor: '#7c3aed' },
+      '.cm-callout-badge': {
+        display: 'inline-block',
+        fontSize: '0.75em',
+        fontWeight: 650,
+        letterSpacing: '0.03em',
+        textTransform: 'uppercase',
+        color: 'var(--primary)',
+        marginRight: '0.35rem',
+      },
+      '.cm-callout-badge-tip': { color: 'var(--success)' },
+      '.cm-callout-badge-warning': { color: '#d97706' },
+      '.cm-callout-badge-caution': { color: 'var(--destructive)' },
+      '.cm-callout-badge-important': { color: '#7c3aed' },
       '.cm-fenced-code': {
         fontFamily: 'var(--font-mono)',
         backgroundColor: 'var(--muted)',
@@ -287,6 +457,24 @@ export function liveMarkdown(options: LiveMarkdownOptions = {}): Extension {
         fontFamily: 'var(--font-mono)',
         fontSize: '0.9em',
         backgroundColor: 'color-mix(in oklab, var(--muted) 55%, transparent)',
+      },
+      '.cm-live-hr': {
+        display: 'block',
+        border: 'none',
+        borderTop: '1px solid var(--border)',
+        margin: '0.9rem 0',
+      },
+      '.cm-live-image': {
+        display: 'inline-block',
+        margin: '0.5rem 0',
+        maxWidth: '100%',
+      },
+      '.cm-live-image img': {
+        display: 'block',
+        maxWidth: '100%',
+        maxHeight: '28rem',
+        borderRadius: '0.5rem',
+        border: '1px solid var(--border)',
       },
     }),
   ];

@@ -2,7 +2,8 @@ import { hasBlockingRowIssues } from './database-table';
 import type { ReactNode } from 'react';
 import { useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { CalendarClock, ChevronLeft, ChevronRight, PanelRightOpen, Pencil, Plus } from 'lucide-react';
+import { ArrowLeftRight, CalendarClock, ChevronLeft, ChevronRight, GripVertical, PanelRightOpen, Pencil, Plus } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { isDerivedProperty } from '../../src/database/schema.js';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -28,16 +29,222 @@ export interface LayoutProps {
   formatValue: (property: Property, value: unknown) => string;
 }
 
-function NoteCard({ row, property, visibleProperties, disabled, onOpen, onPeek, onEdit, formatValue, renderValue }: Omit<LayoutProps, 'rows'> & { row: UiDatabaseRow }) {
-  return <article aria-label={row.title} className="min-w-0 rounded-md border bg-card p-3">
-    <div className="flex items-start justify-between gap-1.5">
-      <Button data-note-open={row.noteId} variant="link" size="sm" className="h-auto min-w-0 flex-1 justify-start whitespace-normal p-0 text-left" onClick={() => onOpen(row.noteId)}>{row.title}</Button>
-      {onPeek ? <Button type="button" size="icon-xs" variant="ghost" className="shrink-0" aria-label={`Side peek ${row.title}`} title="Side peek" onClick={() => onPeek(row.noteId)}><PanelRightOpen /></Button> : null}
-    </div>
-    {visibleProperties.length ? <dl className="my-2 flex flex-col gap-1 text-xs">{visibleProperties.map((item) => <div key={item.id} className="min-w-0"><dt className="text-muted-foreground">{item.name}</dt><dd className="break-words">{renderValue ? renderValue(row, item) : formatValue(item, row.values[item.id])}</dd></div>)}</dl> : null}
-    {row.issues.length ? <Badge variant="destructive">Needs attention</Badge> : null}
-    <Button size="xs" variant="outline" className="mt-2" disabled={disabled || hasBlockingRowIssues(row)} aria-label={`${property.type === 'select' ? 'Move' : 'Change date for'} ${row.title}`} onClick={() => onEdit(row, property)}>{property.type === 'select' ? 'Move card' : 'Change date'}</Button>
-  </article>;
+const PRIORITY_NAMES = new Set(['priority', 'severity', 'urgency']);
+const ASSIGNEE_NAMES = new Set(['assignee', 'owner', 'assigned to', 'reporter', 'lead', 'tester']);
+const MAX_EXTRA_KANBAN_FIELDS = 3;
+
+function isEmptyKanbanValue(property: Property, raw: unknown, formatted: string): boolean {
+  if (property.type === 'relation' || property.type === 'formula' || property.type === 'rollup') {
+    if (formatted === '' || formatted === '—') return true;
+    return false;
+  }
+  if (raw === undefined || raw === null || raw === '') return true;
+  if (Array.isArray(raw) && raw.length === 0) return true;
+  if (formatted === '' || formatted === '—') return true;
+  return false;
+}
+
+function priorityBadgeTone(label: string): string {
+  const normalized = label.trim().toLowerCase();
+  if (
+    normalized.includes('high') ||
+    normalized.includes('critical') ||
+    normalized.includes('urgent') ||
+    normalized.includes('blocker') ||
+    normalized === 'p0' ||
+    normalized === 'p1'
+  ) {
+    return 'border-destructive/40 bg-destructive/10 text-destructive';
+  }
+  if (
+    normalized.includes('medium') ||
+    normalized.includes('moderate') ||
+    normalized.includes('normal') ||
+    normalized === 'p2'
+  ) {
+    return 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400';
+  }
+  return 'border-border bg-muted/60 text-muted-foreground';
+}
+
+function formatCompactDate(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(raw)) return fallback;
+  const datePart = raw.slice(0, 10);
+  const parts = datePart.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return fallback;
+  return new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(Date.UTC(parts[0]!, parts[1]! - 1, parts[2]!)));
+}
+
+function KanbanCard({
+  row,
+  property,
+  visibleProperties,
+  disabled,
+  draggable,
+  isDragging,
+  onDragStart,
+  onDragEnd,
+  onOpen,
+  onPeek,
+  onEdit,
+  formatValue,
+  renderValue,
+}: Omit<LayoutProps, 'rows'> & {
+  row: UiDatabaseRow;
+  draggable: boolean;
+  isDragging: boolean;
+  onDragStart: (row: UiDatabaseRow) => void;
+  onDragEnd: () => void;
+}) {
+  const candidateProps = visibleProperties.filter((item) => item.id !== property.id);
+
+  const priorityProp = candidateProps.find(
+    (item) => item.type === 'select' && PRIORITY_NAMES.has(item.name.trim().toLowerCase()),
+  );
+  const priorityLabel = priorityProp ? formatValue(priorityProp, row.values[priorityProp.id]) : '';
+  const showPriority = priorityProp !== undefined && !isEmptyKanbanValue(priorityProp, row.values[priorityProp.id], priorityLabel);
+
+  const assigneeProp = candidateProps.find(
+    (item) => item.id !== priorityProp?.id && ASSIGNEE_NAMES.has(item.name.trim().toLowerCase()),
+  );
+  const assigneeLabel = assigneeProp ? formatValue(assigneeProp, row.values[assigneeProp.id]) : '';
+  const showAssignee = assigneeProp !== undefined && !isEmptyKanbanValue(assigneeProp, row.values[assigneeProp.id], assigneeLabel);
+
+  const dateProp = candidateProps.find(
+    (item) => item.id !== priorityProp?.id && item.id !== assigneeProp?.id && item.type === 'date',
+  );
+  const dateRaw = dateProp ? row.values[dateProp.id] : undefined;
+  const dateFallback = dateProp ? formatValue(dateProp, dateRaw) : '';
+  const showDate = dateProp !== undefined && !isEmptyKanbanValue(dateProp, dateRaw, dateFallback);
+  const dateDisplay = showDate ? formatCompactDate(dateRaw, dateFallback) : '';
+
+  const promotedIds = new Set<string>([
+    ...(showPriority && priorityProp ? [priorityProp.id] : []),
+    ...(showAssignee && assigneeProp ? [assigneeProp.id] : []),
+    ...(showDate && dateProp ? [dateProp.id] : []),
+  ]);
+
+  const remainingNonEmpty = candidateProps.filter((item) => {
+    if (promotedIds.has(item.id)) return false;
+    const formatted = formatValue(item, row.values[item.id]);
+    return !isEmptyKanbanValue(item, row.values[item.id], formatted);
+  });
+  const extraFields = remainingNonEmpty.slice(0, MAX_EXTRA_KANBAN_FIELDS);
+  const hiddenExtraCount = remainingNonEmpty.length - extraFields.length;
+
+  return (
+    <article
+      aria-label={row.title}
+      draggable={draggable}
+      onDragStart={(event) => {
+        if (!draggable) return;
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', row.noteId);
+        onDragStart(row);
+      }}
+      onDragEnd={onDragEnd}
+      className={cn(
+        'group min-w-0 rounded-md border bg-card p-3 shadow-xs transition-[box-shadow,opacity,border-color] hover:border-border/90 hover:shadow-sm',
+        draggable && 'cursor-grab active:cursor-grabbing',
+        isDragging && 'opacity-45',
+      )}
+    >
+      <div className="flex flex-col gap-2">
+        <div className="flex items-start justify-between gap-2">
+          <Button
+            data-note-open={row.noteId}
+            variant="link"
+            size="sm"
+            className="h-auto min-w-0 flex-1 justify-start whitespace-normal p-0 text-left text-sm font-medium leading-snug text-foreground hover:text-primary"
+            onClick={() => onOpen(row.noteId)}
+          >
+            <span className="line-clamp-2">{row.title}</span>
+          </Button>
+          <div className="flex shrink-0 items-center gap-1">
+            {showPriority ? (
+              <Badge
+                variant="outline"
+                className={cn('pointer-events-none h-5 rounded-sm px-1.5 text-[11px] font-medium capitalize', priorityBadgeTone(priorityLabel))}
+              >
+                {priorityLabel}
+              </Badge>
+            ) : null}
+            {onPeek ? (
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                className="size-6 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                aria-label={`Side peek ${row.title}`}
+                title="Side peek"
+                onClick={() => onPeek(row.noteId)}
+              >
+                <PanelRightOpen className="size-3.5" />
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              size="icon-xs"
+              variant="ghost"
+              className="size-6 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+              disabled={disabled || hasBlockingRowIssues(row)}
+              aria-label={`Move ${row.title}`}
+              title="Move card"
+              onClick={() => onEdit(row, property)}
+            >
+              <ArrowLeftRight className="size-3.5" />
+            </Button>
+          </div>
+        </div>
+
+        {extraFields.length > 0 ? (
+          <dl className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+            {extraFields.map((item) => (
+              <div key={item.id} className="inline-flex min-w-0 max-w-full items-baseline gap-1">
+                <dt className="shrink-0 text-[10px] text-muted-foreground/80">{item.name}:</dt>
+                <dd className="min-w-0 truncate text-foreground/85">
+                  {renderValue ? renderValue(row, item) : formatValue(item, row.values[item.id])}
+                </dd>
+              </div>
+            ))}
+            {hiddenExtraCount > 0 ? (
+              <span className="text-[10px] text-muted-foreground">+{hiddenExtraCount}</span>
+            ) : null}
+          </dl>
+        ) : null}
+
+        {showAssignee || showDate || row.issues.length > 0 ? (
+          <div className="flex items-center justify-between gap-2 pt-0.5 text-xs text-muted-foreground">
+            <div className="flex min-w-0 items-center gap-1.5">
+              {showAssignee ? (
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    className="grid size-4 shrink-0 place-items-center rounded-full border border-border bg-accent text-[9px] font-semibold uppercase text-accent-foreground"
+                  >
+                    {assigneeLabel.trim().charAt(0)}
+                  </span>
+                  <span className="truncate text-[11px]">{assigneeLabel}</span>
+                </div>
+              ) : null}
+              {row.issues.length > 0 ? (
+                <Badge variant="destructive" className="h-4 px-1 text-[10px]">Needs attention</Badge>
+              ) : null}
+            </div>
+            {showDate ? (
+              <time className="shrink-0 text-[11px] tabular-nums whitespace-nowrap text-muted-foreground">
+                {dateDisplay}
+              </time>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </article>
+  );
 }
 
 function CompactCard({ row, property, visibleProperties, disabled, onOpen, onEdit, formatValue, renderValue }: Omit<LayoutProps, 'rows'> & { row: UiDatabaseRow }) {
@@ -56,7 +263,16 @@ function CompactCard({ row, property, visibleProperties, disabled, onOpen, onEdi
   </article>;
 }
 
-export function KanbanView(props: LayoutProps & { maxCards?: number; maxColumns?: number }) {
+export function KanbanView(
+  props: LayoutProps & {
+    maxCards?: number;
+    maxColumns?: number;
+    onMoveCard?: (row: UiDatabaseRow, targetOptionId: string | null) => Promise<void> | void;
+  },
+) {
+  const [draggingRow, setDraggingRow] = useState<UiDatabaseRow | null>(null);
+  const [overColumnId, setOverColumnId] = useState<string | null>(null);
+
   const allColumns = kanbanColumns(props.rows, props.property);
   const columns = props.maxColumns === undefined ? allColumns : allColumns.slice(0, Math.max(1, props.maxColumns));
   const hiddenColumns = allColumns.length - columns.length;
@@ -65,16 +281,80 @@ export function KanbanView(props: LayoutProps & { maxCards?: number; maxColumns?
   const cardsPerColumn = props.maxCards === undefined ? undefined : Math.max(1, Math.floor(props.maxCards / Math.max(1, columns.length)));
   const shownCards = columns.reduce((total, column) => total + (cardsPerColumn === undefined ? column.rows.length : Math.min(column.rows.length, cardsPerColumn)), 0);
   const limited = shownCards < props.rows.length || hiddenColumns > 0;
+  const canDrag = !props.disabled && props.onMoveCard !== undefined;
+
+  function handleDrop(columnId: string): void {
+    const moved = draggingRow;
+    setDraggingRow(null);
+    setOverColumnId(null);
+    if (!moved || !props.onMoveCard || props.disabled || hasBlockingRowIssues(moved)) return;
+    const currentVal = typeof moved.values[props.property.id] === 'string' ? moved.values[props.property.id] : null;
+    const targetOptionId = columnId === '__unassigned__' ? null : columnId;
+    if (currentVal === targetOptionId) return;
+    void props.onMoveCard(moved, targetOptionId);
+  }
+
   return <section aria-label={`Kanban grouped by ${props.property.name}`} className="my-4 flex min-w-0 w-full max-w-full flex-col gap-2">
-    <div className="flex min-w-0 w-full max-w-full gap-3 overflow-x-auto pb-3">
+    <div className="flex min-w-0 w-full max-w-full gap-4 overflow-x-auto pb-3">
       {columns.map((column) => {
         const cards = cardsPerColumn === undefined ? column.rows : column.rows.slice(0, cardsPerColumn);
-        return <section key={column.id} aria-label={`${column.name} column`} className="flex w-64 shrink-0 flex-col gap-2 rounded-md bg-muted/40 p-2">
-          <h3 className="flex min-w-0 items-center justify-between gap-2 px-1 py-2 text-sm font-medium"><span className="min-w-0 truncate" title={column.name}>{column.name}</span><Badge variant="secondary" className="shrink-0">{column.rows.length}</Badge></h3>
-          {cards.map((row) => <NoteCard key={row.noteId} {...props} row={row} />)}
-          {cards.length < column.rows.length ? <p className="px-1 pb-1 text-[11px] text-muted-foreground">Showing {cards.length} of {column.rows.length} cards</p> : null}
-          {column.rows.length === 0 ? <p className="px-1 py-3 text-xs text-muted-foreground">No notes</p> : null}
-        </section>;
+        const isOver = overColumnId === column.id && draggingRow !== null;
+        return (
+          <section
+            key={column.id}
+            aria-label={`${column.name} column`}
+            onDragOver={(event) => {
+              if (!canDrag || draggingRow === null) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = 'move';
+              if (overColumnId !== column.id) setOverColumnId(column.id);
+            }}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                if (overColumnId === column.id) setOverColumnId(null);
+              }
+            }}
+            onDrop={(event) => {
+              if (!canDrag) return;
+              event.preventDefault();
+              handleDrop(column.id);
+            }}
+            className={cn(
+              'flex w-72 shrink-0 flex-col gap-2.5 rounded-md border bg-muted/25 p-2.5 shadow-2xs transition-colors',
+              isOver && 'border-primary/50 bg-primary/5 ring-2 ring-primary/25',
+            )}
+          >
+            <header className="flex min-w-0 items-center justify-between gap-2 px-1 py-0.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <h3 className="min-w-0 truncate text-sm font-semibold text-foreground" title={column.name}>
+                  {column.name}
+                </h3>
+                <Badge variant="secondary" className="h-5 shrink-0 px-1.5 text-[11px] tabular-nums">
+                  {column.rows.length}
+                </Badge>
+              </div>
+              {canDrag ? <GripVertical className="size-3.5 shrink-0 text-muted-foreground/45" aria-hidden="true" /> : null}
+            </header>
+            <div className="flex flex-col gap-2">
+              {cards.map((row) => (
+                <KanbanCard
+                  key={row.noteId}
+                  {...props}
+                  row={row}
+                  draggable={canDrag && !hasBlockingRowIssues(row)}
+                  isDragging={draggingRow?.noteId === row.noteId}
+                  onDragStart={setDraggingRow}
+                  onDragEnd={() => {
+                    setDraggingRow(null);
+                    setOverColumnId(null);
+                  }}
+                />
+              ))}
+            </div>
+            {cards.length < column.rows.length ? <p className="px-1 pb-1 text-[11px] text-muted-foreground">Showing {cards.length} of {column.rows.length} cards</p> : null}
+            {column.rows.length === 0 ? <p className="rounded border border-dashed px-2 py-4 text-center text-xs text-muted-foreground">No items</p> : null}
+          </section>
+        );
       })}
     </div>
     {limited ? <p role="status" data-testid="embed-layout-limited" className="rounded-md border border-dashed px-2 py-1.5 text-[11px] text-muted-foreground">

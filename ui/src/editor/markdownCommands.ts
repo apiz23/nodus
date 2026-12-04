@@ -198,6 +198,23 @@ export function toggleList(ordered: boolean): StateCommand {
   });
 }
 
+export const toggleChecklist: StateCommand = (target) => applyLines(target, (lines) => {
+  const isChecklist = (text: string) => {
+    const { container, list } = prefix(text);
+    return list !== '' && /^\[[ xX]\][ \t]+/.test(text.slice(container.length + list.length));
+  };
+  const remove = lines.every((line) => isChecklist(line.text));
+  return lines.flatMap((line) => {
+    if (lines.length > 1 && !line.text.trim()) return [];
+    const { container, list, content } = prefix(line.text);
+    if (remove) {
+      return [{ from: line.from + container.length, to: line.from + content, insert: '' }];
+    }
+    if (isChecklist(line.text)) return [];
+    return [{ from: line.from + container.length, to: line.from + container.length + list.length, insert: '- [ ] ' }];
+  });
+});
+
 export function insertCodeBlock(language = ''): StateCommand {
   return (target) => {
     if (!/^[\w.+#-]{0,64}$/.test(language)) return false;

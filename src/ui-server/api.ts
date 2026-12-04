@@ -1751,6 +1751,13 @@ export function createLocalApiMiddleware(
       backlinkIndex.markDirty();
       return sendJson(res, 200, result);
     }
+    if (method === 'DELETE' && databaseMatch !== null) {
+      const id = decodeURIComponent(databaseMatch[1] ?? '');
+      const body = await readJson(req);
+      const result = await deleteLocalDatabase(await getVault(), id, body);
+      backlinkIndex.markDirty();
+      return sendJson(res, 200, result);
+    }
 
     const databaseRowsMatch = /^\/api\/databases\/([^/]+)\/rows$/.exec(path);
     if (method === 'POST' && databaseRowsMatch !== null) {
@@ -2578,6 +2585,22 @@ async function replaceLocalDatabase(
   }
   const saved = await vault.readDatabaseWithHash(id);
   return { database: toUiDatabase(saved.database, saved.hash) };
+}
+
+async function deleteLocalDatabase(
+  vault: FileSystemVault,
+  rawId: string,
+  body: Record<string, unknown>,
+): Promise<{ deleted: true }> {
+  const id = requireUuid(rawId, 'database ID');
+  requireAllowedKeys(body, ['baseHash'], 'request');
+  const baseHash = requireHash(body.baseHash);
+  try {
+    await vault.deleteDatabase(id, { expectedHash: baseHash });
+  } catch (error) {
+    throw toDatabaseStaleApiError(error);
+  }
+  return { deleted: true };
 }
 
 async function listDatabaseViews(vault: FileSystemVault, databaseId: string): Promise<UiDatabaseViewsResponse> {

@@ -536,6 +536,7 @@ export function TodayView({
                       }}
                       mode="live"
                       notes={notes}
+                      vaultIdentity={vaultKey}
                       onOpenNote={onOpenNote}
                       notePath={dailyNote.path}
                       aria-label="Daily note editor"

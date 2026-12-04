@@ -2315,6 +2315,8 @@ export default function App() {
                 key={status?.vault.path ?? 'vault-loading'}
                 vaultIdentity={status?.vault.path ?? ''}
                 revision={backlinksRevision}
+                notes={notes}
+                onVaultUpdated={() => void refreshStatus()}
                 onOpenTask={(noteId, line) => void openNoteById(noteId, true, line)}
                 sidebarCollapsed={sidebarCollapsed}
                 onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
