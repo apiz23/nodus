@@ -3,11 +3,33 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { formatCliHelp, parseCliArgs } from './cli-config.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const packageRoot = resolve(here, '..');
+
+async function runMcpSubcommand(argv) {
+  const major = Number.parseInt(process.versions.node.split('.')[0] ?? '0', 10);
+  if (!Number.isFinite(major) || major < 24) {
+    process.stderr.write(
+      `[nodus-mcp] Node.js >= 24 is required (running v${process.versions.node}). Point your MCP client "command" to a Node 24+ binary.\n`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+
+  const distMcpEntry = join(packageRoot, 'dist-mcp/server.mjs');
+  if (!existsSync(distMcpEntry)) {
+    const { buildMcpBundle } = await import(pathToFileURL(join(packageRoot, 'scripts/build-mcp.mjs')).href);
+    await buildMcpBundle({ quiet: true });
+  }
+  const { runMcpCli } = await import(pathToFileURL(distMcpEntry).href);
+  const exitCode = await runMcpCli(argv);
+  if (typeof exitCode === 'number' && exitCode !== 0) {
+    process.exitCode = exitCode;
+  }
+}
 
 function openInBrowser(url) {
   const command = process.platform === 'darwin'
@@ -41,6 +63,11 @@ async function resolveFolder(targetPath, createIfMissing) {
 }
 
 async function main() {
+  if (process.argv[2] === 'mcp') {
+    await runMcpSubcommand(process.argv.slice(3));
+    return;
+  }
+
   let options;
   try {
     options = parseCliArgs(process.argv.slice(2));

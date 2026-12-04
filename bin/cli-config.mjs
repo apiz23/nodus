@@ -100,6 +100,7 @@ export function formatCliHelp() {
     '',
     'Usage:',
     '  nodus [path-to-folder] [options]',
+    '  nodus mcp [path-to-vault] [--vault <path>] [--read-only] [--create]',
     '',
     'Arguments:',
     '  path-to-folder   Directory to open as a Nodus workspace (default: current directory)',
