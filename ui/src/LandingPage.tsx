@@ -509,10 +509,10 @@ function Capabilities() {
               <span className="nl-cap-num">01 / WRITE</span>
               <span className="nl-cap-icon"><FileText className="size-4" aria-hidden="true" /></span>
             </div>
-            <h3 className="nl-cap-title">Write in Markdown. Keep the links.</h3>
+            <h3 className="nl-cap-title">Write naturally. Keep the Markdown.</h3>
             <p className="nl-cap-copy">
-              Live Markdown with Notion-style interactive tables, split view, HTML/PDF/Word previews, YAML
-              frontmatter, backlinks, search, and a local graph.
+              Live rich-text editing with a floating toolbar, callouts, toggles, interactive tables, visual
+              database embeds, split view, and local backlinks — all saved as plain Markdown.
             </p>
             <div className="nl-cap-visual">
               <div className="nl-mock">
@@ -531,8 +531,8 @@ function Capabilities() {
             </div>
             <h3 className="nl-cap-title">Structure without a cage.</h3>
             <p className="nl-cap-copy">
-              Turn notes into databases with formulas, relations, rollups, and saved embeds. Open any record
-              in a right Sheet, centered Dialog, or Full screen.
+              Turn notes into databases with full schema editing, formulas, relations, rollups, drag-and-drop
+              Kanban boards, and live embeds you can reconfigure in place.
             </p>
             <div className="nl-cap-visual">
               <div className="nl-mock">
@@ -598,7 +598,7 @@ const processSteps: ProcessStep[] = [
   {
     number: '01',
     title: 'Capture a note',
-    copy: 'Write in plain Markdown. Nodus keeps stable IDs and preserves your frontmatter.',
+    copy: 'Write like normal text — no Markdown syntax required. Nodus saves portable Markdown with stable IDs and preserves your frontmatter.',
     sample: 'meeting-notes.md',
     icon: FileText,
     image: {
@@ -749,7 +749,7 @@ const railCards: RailCard[] = [
   {
     number: '01',
     title: 'Notes that stay readable.',
-    copy: 'Live Markdown bodies, interactive tables, split full-width mode, HTML/PDF/DOCX previews, tags, and stable IDs.',
+    copy: 'Live rich-text writing with floating formatting controls, callouts, toggles, inline images, interactive tables, and Source or Split modes anytime.',
     icon: FileText,
     tone: 'paper',
     visual: 'note',
@@ -765,7 +765,7 @@ const railCards: RailCard[] = [
   {
     number: '03',
     title: 'Databases made of notes.',
-    copy: 'Typed properties, formulas, relations, and rollups. Peek records in a Sheet, Dialog, or Full screen.',
+    copy: 'Typed properties, full schema editing, formulas, relations, and rollups. Embed live views inside any note and edit filters visually.',
     icon: Database,
     tone: 'paper',
     visual: 'table',
@@ -773,7 +773,7 @@ const railCards: RailCard[] = [
   {
     number: '04',
     title: 'Views that match the work.',
-    copy: 'Table, list, gallery, kanban, calendar, Project Hubs, and Today dashboard layered over Markdown.',
+    copy: 'Table, list, gallery, drag-and-drop kanban, calendar, Project Hubs, and Today dashboard layered over Markdown.',
     icon: Columns3,
     tone: 'warm',
     visual: 'views',
@@ -781,7 +781,7 @@ const railCards: RailCard[] = [
   {
     number: '05',
     title: 'Tasks from the writing.',
-    copy: 'Derived Today and Project Hub boards read checklists from notes and write completion back cleanly.',
+    copy: 'Derived Tasks, Today, and Project Hub views read checklists from notes, support quick task capture, and write completion back cleanly.',
     icon: ListChecks,
     tone: 'paper',
     visual: 'tasks',
@@ -950,7 +950,7 @@ function FilesSection() {
             <div className="nl-files-facts">
               <div className="nl-fact">
                 <h3><CheckCircle2 className="size-3.5 text-success" aria-hidden="true" />Available today</h3>
-                <p>Local vaults, interactive tables, Sheet/Dialog/Full-screen database views, Project Hubs, verified backups, and BYO-Supabase sync with Git-style change indicators.</p>
+                <p>Local vaults, Live rich-text editing with visual database embeds, drag-and-drop Kanban, full schema editing, quick task capture, Project Hubs, verified backups, and BYO-Supabase sync.</p>
               </div>
               <div className="nl-fact nl-fact--planned">
                 <h3><HardDrive className="size-3.5 text-muted-foreground" aria-hidden="true" />Planned, not shipped</h3>

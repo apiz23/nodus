@@ -45,7 +45,7 @@ Constraints:
 - Sync metadata stays outside Markdown and outside the vault content format.
 - Conflicts must be explicit and preserve divergent edits; no silent last-write-wins for synced notes.
 - No CRDTs in the current product direction.
-- Database rows, views, relations, formulas, automations, and templates are implemented. Database/property/option deletion and changing an existing property's type are not available in the UI. Publishing, multi-user collaboration, and a mobile-native client are not implemented.
+- Database rows, views, relations, formulas, automations, templates, and schema editing (including property/option removal, type changes, and database deletion) are implemented. Publishing, multi-user collaboration, and a mobile-native client are not implemented.
 - The local UI exposes explicit pairing, incoming pulls, and conflict review through the experimental relay/sync client; general multi-device sync remains unsupported.
 - Sync is experimental and not yet suitable for production multi-device use.
 

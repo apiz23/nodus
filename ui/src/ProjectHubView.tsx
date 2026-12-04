@@ -609,6 +609,22 @@ export function ProjectHubView({
                         onOpen={openTaskRow}
                         onPeek={(id) => setPeekState({ noteId: id, mode: peekContainerForMode(openMode) })}
                         onEdit={openInlineEdit}
+                        onMoveCard={async (row, targetOptionId) => {
+                          if (!tasksDb) return;
+                          setEditSaving(true);
+                          try {
+                            await api.setNoteProperty(row.noteId, {
+                              databaseId: tasksDb.id,
+                              propertyId: statusProp.id,
+                              ...(targetOptionId === null ? { remove: true as const } : { value: targetOptionId }),
+                              baseHash: row.contentHash,
+                            });
+                            setRowsRevision((value) => value + 1);
+                            onVaultUpdated?.();
+                          } finally {
+                            setEditSaving(false);
+                          }
+                        }}
                         formatValue={formatPropertyValue}
                       />
                     ) : (

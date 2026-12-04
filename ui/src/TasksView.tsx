@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { CheckCircle2, Circle, FolderInput, ListFilter, ListTodo, RefreshCw, X } from 'lucide-react';
-import type { UiTask, UiTasksResponse } from '../../src/ui-server/dto';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { CheckCircle2, Circle, FolderInput, ListFilter, ListTodo, Plus, RefreshCw, X } from 'lucide-react';
+import type { UiNoteSummary, UiTask, UiTasksResponse } from '../../src/ui-server/dto';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -25,12 +25,25 @@ import {
 interface Props {
   vaultIdentity: string;
   revision: number;
+  notes?: readonly UiNoteSummary[];
+  onVaultUpdated?: () => void;
   onOpenTask: (noteId: string, line: number) => void;
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
 }
 
-export function TasksView({ vaultIdentity, revision, onOpenTask, sidebarCollapsed, onToggleSidebar }: Props) {
+const DAILY_NOTE_TARGET = '__today__';
+
+export function appendTaskLineToBody(body: string, text: string, dueDate?: string): string {
+  const trimmed = text.trim();
+  const suffix = dueDate && /^\d{4}-\d{2}-\d{2}$/.test(dueDate) ? ` due:${dueDate}` : '';
+  const taskLine = `- [ ] ${trimmed}${suffix}`;
+  if (body.trim() === '') return `${taskLine}\n`;
+  const normalized = body.endsWith('\n') ? body : `${body}\n`;
+  return `${normalized}${taskLine}\n`;
+}
+
+export function TasksView({ vaultIdentity, revision, notes = [], onVaultUpdated, onOpenTask, sidebarCollapsed, onToggleSidebar }: Props) {
   const [data, setData] = useState<UiTasksResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -43,6 +56,10 @@ export function TasksView({ vaultIdentity, revision, onOpenTask, sidebarCollapse
   const [group, setGroup] = useState<TaskGroupBy>('note');
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(200);
+  const [newTaskText, setNewTaskText] = useState('');
+  const [newTaskDue, setNewTaskDue] = useState('');
+  const [targetNoteId, setTargetNoteId] = useState<string>(DAILY_NOTE_TARGET);
+  const [addingTask, setAddingTask] = useState(false);
   const request = useRef(0);
   const mounted = useRef(true);
 
@@ -89,6 +106,44 @@ export function TasksView({ vaultIdentity, revision, onOpenTask, sidebarCollapse
     }
   }
 
+  async function addQuickTask(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    const trimmed = newTaskText.trim();
+    if (!trimmed || addingTask) return;
+    setAddingTask(true);
+    setActionError(null);
+    try {
+      const todayDate = localToday();
+      const targetId = targetNoteId === DAILY_NOTE_TARGET
+        ? notes.find((item) => item.title === todayDate || item.path.endsWith(`/${todayDate}.md`) || item.path === `${todayDate}.md`)?.id ?? null
+        : targetNoteId;
+
+      if (targetId === null) {
+        await api.createNote({
+          title: todayDate,
+          folder: 'Daily',
+          body: appendTaskLineToBody('', trimmed, newTaskDue),
+        });
+      } else {
+        const { note } = await api.note(targetId);
+        const nextBody = appendTaskLineToBody(note.body, trimmed, newTaskDue);
+        await api.saveNote(note.id, {
+          title: note.title,
+          body: nextBody,
+          baseHash: note.contentHash,
+        });
+      }
+      setNewTaskText('');
+      setNewTaskDue('');
+      onVaultUpdated?.();
+      await load(true);
+    } catch (reason) {
+      setActionError(messageOf(reason));
+    } finally {
+      if (mounted.current) setAddingTask(false);
+    }
+  }
+
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label="Tasks">
       <header className="flex min-h-12 flex-wrap items-center gap-2 border-b px-4 py-2">
@@ -101,6 +156,47 @@ export function TasksView({ vaultIdentity, revision, onOpenTask, sidebarCollapse
       <div className="min-h-0 flex-1 overflow-auto p-4 md:p-8" aria-busy={loading}>
         <div className="mx-auto flex max-w-4xl flex-col gap-5">
           <p className="max-w-[74ch] text-sm leading-6 text-muted-foreground">Tasks come directly from Markdown checkboxes. Completing a task changes only its checkbox marker; every surrounding note and the underlying syntax stay editable.</p>
+
+          <form
+            onSubmit={(event) => void addQuickTask(event)}
+            className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-2.5"
+            aria-label="Quick add task"
+          >
+            <Input
+              aria-label="New task"
+              placeholder="Add a task…"
+              value={newTaskText}
+              disabled={addingTask}
+              onChange={(event) => setNewTaskText(event.target.value)}
+              className="min-w-48 flex-1"
+            />
+            <Input
+              type="date"
+              aria-label="Task due date (optional)"
+              title="Optional due date"
+              value={newTaskDue}
+              disabled={addingTask}
+              onChange={(event) => setNewTaskDue(event.target.value)}
+              className="w-36 text-xs"
+            />
+            <Select value={targetNoteId} onValueChange={setTargetNoteId} disabled={addingTask}>
+              <SelectTrigger aria-label="Destination note" className="w-44 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={DAILY_NOTE_TARGET}>Today ({today})</SelectItem>
+                {notes.slice(0, 60).map((note) => (
+                  <SelectItem key={note.id} value={note.id}>
+                    {note.title || note.path}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button type="submit" size="sm" disabled={addingTask || newTaskText.trim() === ''}>
+              <Plus data-icon="inline-start" />
+              {addingTask ? 'Adding…' : 'Add task'}
+            </Button>
+          </form>
 
           {error ? <div role="alert" className="flex flex-wrap items-center gap-3 border border-destructive/25 bg-destructive/5 px-3 py-2 text-sm text-destructive"><span className="min-w-0 flex-1">{error}</span><Button variant="outline" size="sm" onClick={() => void load(true)}>Retry</Button></div> : null}
           {actionError ? <div role="alert" className="flex flex-wrap items-center gap-3 border border-destructive/25 bg-destructive/5 px-3 py-2 text-sm text-destructive"><span className="min-w-0 flex-1">{actionError}</span><Button variant="ghost" size="icon-sm" aria-label="Dismiss task error" onClick={() => setActionError(null)}><X /></Button></div> : null}

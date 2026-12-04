@@ -458,6 +458,13 @@ export const api = {
     });
   },
 
+  deleteDatabase(id: string, baseHash: string): Promise<{ deleted: true }> {
+    return request<{ deleted: true }>(`/api/databases/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      body: jsonBody({ baseHash }),
+    });
+  },
+
   databaseRows(id: string, expectedSchemaHash?: string, vaultPath?: string, signal?: AbortSignal): Promise<UiDatabaseRowsResponse> {
     const params = new URLSearchParams();
     if (expectedSchemaHash !== undefined) params.set('schemaHash', expectedSchemaHash);

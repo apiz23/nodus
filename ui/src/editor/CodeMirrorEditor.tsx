@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Annotation, Compartment, Prec, Text } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { EditorView, keymap, placeholder } from '@codemirror/view';
+import { Bold, Code, Heading2, Italic, Link2, Strikethrough } from 'lucide-react';
 import type { LinkableNote } from '../../../src/links/wikilink.js';
 import { createEditorState, getDocumentString } from './createEditorState.js';
 import { liveMarkdown } from './liveMarkdown.js';
@@ -10,6 +11,7 @@ import { MarkdownToolbar } from './MarkdownToolbar.js';
 import { AttachmentBrowser } from './AttachmentBrowser.js';
 import { SlashCommandMenu } from './SlashCommandMenu.js';
 import { detectSlashTrigger, filterSlashCommands, type SlashCommandItem, type SlashTriggerMatch } from './slashCommands.js';
+import { insertMarkdownLink, toggleBold, toggleHeading, toggleInlineCode, toggleItalic, toggleStrikethrough } from './markdownCommands.js';
 import { Button } from '@/components/ui/button';
 import { api } from '../api.js';
 import { attachmentMarkdown, insertAttachmentMarkdown } from './attachmentMarkdown.js';
@@ -47,6 +49,7 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps) {
   const [attachmentStatus, setAttachmentStatus] = useState('');
   const [slashMatch, setSlashMatch] = useState<(SlashTriggerMatch & { position: { top: number; left: number } }) | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
+  const [selectionBubble, setSelectionBubble] = useState<{ top: number; left: number } | null>(null);
   const slashMatchRef = useRef(slashMatch);
   const slashIndexRef = useRef(slashIndex);
   const dismissedSlashFromRef = useRef<number | null>(null);
@@ -148,8 +151,31 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps) {
         const isRemote = update.transactions.some((tr) => tr.annotation(remoteAnnotation));
         if (isRemote) {
           setSlashMatch(null);
+          setSelectionBubble(null);
           dismissedSlashFromRef.current = null;
         } else {
+          const mainRange = update.state.selection.main;
+          const showBubble =
+            propsRef.current.mode === 'live' &&
+            update.view.hasFocus &&
+            !mainRange.empty &&
+            update.state.doc.sliceString(mainRange.from, mainRange.to).trim() !== '';
+          if (showBubble) {
+            const startCoords = update.view.coordsAtPos(mainRange.from);
+            const endCoords = update.view.coordsAtPos(mainRange.to);
+            if (startCoords && endCoords) {
+              const viewportWidth = typeof window === 'undefined' ? 1280 : window.innerWidth;
+              const midX = (startCoords.left + endCoords.right) / 2;
+              const left = Math.min(Math.max(12, midX - 110), Math.max(12, viewportWidth - 236));
+              const top = Math.max(10, startCoords.top - 42);
+              setSelectionBubble({ top, left });
+            } else {
+              setSelectionBubble(null);
+            }
+          } else {
+            setSelectionBubble(null);
+          }
+
           const detected = detectSlashTrigger(update.state);
           if (detected === null) {
             dismissedSlashFromRef.current = null;
@@ -169,6 +195,9 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps) {
             });
           }
         }
+      }
+      if (update.focusChanged && !update.view.hasFocus) {
+        setSelectionBubble(null);
       }
       if (!update.docChanged) return;
       const isRemote = update.transactions.some((tr) => tr.annotation(remoteAnnotation));
@@ -291,9 +320,18 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps) {
           slashKeymapExtension,
           keymap.of([...defaultKeymap, ...historyKeymap]),
           liveCompartment.of(
-            live ? liveMarkdown({ notes: initial.notes, onOpenNote: openNote, vaultIdentity: initial.vaultIdentity }) : [],
+            live
+              ? [
+                  liveMarkdown({
+                    notes: initial.notes,
+                    onOpenNote: openNote,
+                    vaultIdentity: initial.vaultIdentity,
+                    notePath: initial.notePath,
+                  }),
+                  placeholder('Start writing, or type / for blocks…'),
+                ]
+              : [placeholder('Start writing in Markdown…')],
           ),
-          placeholder('Start writing in Markdown…'),
           documentOutline(() => ({
             onOutlineChange: propsRef.current.onOutlineChange,
             onActiveHeadingChange: propsRef.current.onActiveHeadingChange,
@@ -356,11 +394,19 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps) {
     view.dispatch({
       effects: liveCompartment.reconfigure(
         props.mode === 'live'
-          ? liveMarkdown({ notes: props.notes, onOpenNote: openNote, vaultIdentity: props.vaultIdentity })
-          : [],
+          ? [
+              liveMarkdown({
+                notes: props.notes,
+                onOpenNote: openNote,
+                vaultIdentity: props.vaultIdentity,
+                notePath: props.notePath,
+              }),
+              placeholder('Start writing, or type / for blocks…'),
+            ]
+          : [placeholder('Start writing in Markdown…')],
       ),
     });
-  }, [openNote, props.mode, props.notes, props.vaultIdentity]);
+  }, [openNote, props.mode, props.notes, props.vaultIdentity, props.notePath]);
 
   const slashItems = slashMatch ? filterSlashCommands(slashMatch.query) : [];
 
@@ -380,6 +426,42 @@ export function CodeMirrorEditor(props: CodeMirrorEditorProps) {
       </div>
       {attachmentStatus && <p role="status" className="mb-2 text-xs text-muted-foreground">{attachmentStatus}</p>}
       <div ref={ref} />
+      {selectionBubble !== null && slashMatch === null ? (
+        <div
+          role="toolbar"
+          aria-label="Selection formatting"
+          className="fixed z-50 flex items-center gap-0.5 rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
+          style={{ top: selectionBubble.top, left: selectionBubble.left }}
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          {[
+            { label: 'Bold', icon: Bold, command: toggleBold },
+            { label: 'Italic', icon: Italic, command: toggleItalic },
+            { label: 'Strikethrough', icon: Strikethrough, command: toggleStrikethrough },
+            { label: 'Inline code', icon: Code, command: toggleInlineCode },
+            { label: 'Heading', icon: Heading2, command: toggleHeading(2) },
+            { label: 'Link', icon: Link2, command: insertMarkdownLink() },
+          ].map(({ label, icon: Icon, command }) => (
+            <Button
+              key={label}
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-label={label}
+              title={label}
+              onClick={() => {
+                const view = viewRef.current;
+                if (view !== null) {
+                  command(view);
+                  view.focus();
+                }
+              }}
+            >
+              <Icon className="size-3.5" aria-hidden="true" />
+            </Button>
+          ))}
+        </div>
+      ) : null}
       {slashMatch !== null ? (
         <SlashCommandMenu
           items={slashItems}

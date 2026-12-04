@@ -1,12 +1,21 @@
 import { useRef, useState } from 'react';
-import { Bold, Code, Database, Italic, List, ListOrdered, Pilcrow, Quote, Strikethrough, Type } from 'lucide-react';
+import { Bold, CheckSquare, Code, Database, Heading2, Italic, Link2, List, ListOrdered, Pilcrow, Quote, Strikethrough, Type } from 'lucide-react';
 import type { StateCommand } from '@codemirror/state';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Separator } from '@/components/ui/separator';
-import { insertCodeBlock, insertMarkdownLink, insertNodusViewBlock, toggleBlockquote, toggleBold, toggleHeading, toggleInlineCode, toggleItalic, toggleList, toggleStrikethrough } from './markdownCommands';
+import { insertCodeBlock, insertMarkdownLink, insertNodusViewBlock, toggleBlockquote, toggleBold, toggleChecklist, toggleHeading, toggleInlineCode, toggleItalic, toggleList, toggleStrikethrough } from './markdownCommands';
 import { EmbedViewDialog } from './EmbedViewDialog';
+
+const quickActions = [
+  { label: 'Bold', title: 'Bold (Ctrl/Cmd+B)', icon: Bold, command: toggleBold },
+  { label: 'Italic', title: 'Italic (Ctrl/Cmd+I)', icon: Italic, command: toggleItalic },
+  { label: 'Heading', title: 'Toggle heading', icon: Heading2, command: toggleHeading(2) },
+  { label: 'Bulleted list', title: 'Bulleted list', icon: List, command: toggleList(false) },
+  { label: 'Checklist', title: 'Checklist', icon: CheckSquare, command: toggleChecklist },
+  { label: 'Link', title: 'Insert link (Ctrl/Cmd+Shift+K)', icon: Link2, command: insertMarkdownLink() },
+];
 
 const inlineActions = [
   { label: 'Bold', icon: Bold, command: toggleBold },
@@ -16,6 +25,7 @@ const inlineActions = [
   { label: 'Blockquote', icon: Quote, command: toggleBlockquote },
   { label: 'Bulleted list', icon: List, command: toggleList(false) },
   { label: 'Numbered list', icon: ListOrdered, command: toggleList(true) },
+  { label: 'Checklist', icon: CheckSquare, command: toggleChecklist },
   { label: 'Paragraph', icon: Pilcrow, command: toggleHeading(0) },
 ];
 
@@ -50,18 +60,37 @@ export function MarkdownToolbar({
   };
 
   return (
-    <div className="flex items-center">
+    <div className="flex flex-wrap items-center gap-0.5">
+      <div className="flex items-center gap-0.5" role="toolbar" aria-label="Text formatting">
+        {quickActions.map(({ label, title, icon: Icon, command }) => (
+          <Button
+            key={label}
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label={label}
+            title={title}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              onCommand(command);
+              onFocus();
+            }}
+          >
+            <Icon className="size-3.5" aria-hidden="true" />
+          </Button>
+        ))}
+      </div>
       <Popover open={open} onOpenChange={(value) => { setOpen(value); setFeedback(''); }}>
         <PopoverTrigger asChild>
-          <Button type="button" variant="ghost" size="xs" aria-label="Format Markdown"><Type data-icon="inline-start" />Format</Button>
+          <Button type="button" variant="ghost" size="xs" aria-label="Format text"><Type data-icon="inline-start" />More</Button>
         </PopoverTrigger>
-        <PopoverContent align="start" aria-label="Markdown formatting" className="flex max-h-[70dvh] w-80 max-w-[calc(100vw-2rem)] flex-col gap-3 overflow-y-auto"
+        <PopoverContent align="start" aria-label="Text formatting options" className="flex max-h-[70dvh] w-80 max-w-[calc(100vw-2rem)] flex-col gap-3 overflow-y-auto"
           onCloseAutoFocus={(event) => {
             if (restoreEditor.current) { event.preventDefault(); restoreEditor.current = false; onFocus(); }
           }}>
           <div className="flex flex-col gap-1">
-            <h2 className="text-sm font-medium">Format Markdown</h2>
-            <p className="text-xs text-muted-foreground">Apply to the selection or current line. Undo restores the source.</p>
+            <h2 className="text-sm font-medium">Formatting</h2>
+            <p className="text-xs text-muted-foreground">Apply to selected text or the current line, or type / in the editor for blocks.</p>
           </div>
           <div className="grid grid-cols-2 gap-1" role="group" aria-label="Text and lists">
             {inlineActions.map(({ label, icon: Icon, command }) => <Button key={label} type="button" variant="ghost" size="sm" className="justify-start" onClick={() => apply(command)}><Icon data-icon="inline-start" />{label}</Button>)}
