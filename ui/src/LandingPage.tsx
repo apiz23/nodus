@@ -950,7 +950,7 @@ function FilesSection() {
             <div className="nl-files-facts">
               <div className="nl-fact">
                 <h3><CheckCircle2 className="size-3.5 text-success" aria-hidden="true" />Available today</h3>
-                <p>Local vaults, interactive tables, Sheet/Dialog/Full-screen database views, Project Hubs, verified backups, and BYO-Supabase sync with Git-style change indicators.</p>
+                <p>Local vaults, interactive tables, Sheet/Dialog/Full-screen database views, Project Hubs, a local stdio MCP server for AI agents, verified backups, and BYO-Supabase sync with Git-style change indicators.</p>
               </div>
               <div className="nl-fact nl-fact--planned">
                 <h3><HardDrive className="size-3.5 text-muted-foreground" aria-hidden="true" />Planned, not shipped</h3>
@@ -1016,13 +1016,16 @@ function FilesSection() {
    ------------------------------------------------------------------------- */
 
 const CLI_COMMAND = 'npx nodus ./my-vault --create';
+const MCP_COMMAND = 'npx nodus mcp --vault ./my-vault';
 
 function DownloadSection() {
+  const [cliMode, setCliMode] = useState<'workspace' | 'mcp'>('workspace');
   const [copied, setCopied] = useState(false);
+  const activeCommand = cliMode === 'mcp' ? MCP_COMMAND : CLI_COMMAND;
 
   const handleCopyCli = async () => {
     try {
-      await navigator.clipboard.writeText(CLI_COMMAND);
+      await navigator.clipboard.writeText(activeCommand);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
@@ -1085,18 +1088,40 @@ function DownloadSection() {
               <span className="nl-get-icon"><Terminal className="size-4" aria-hidden="true" /></span>
               <Badge variant="outline" className="nl-get-tag">Any OS</Badge>
             </div>
-            <h3 className="nl-get-title">Run it via CLI</h3>
+            <h3 className="nl-get-title">CLI &amp; Local MCP</h3>
             <p className="nl-get-copy">
-              Point Nodus at an existing Markdown folder with Node 24+. No installer, no copy of your
-              files — just the workspace in your browser.
+              Point Nodus at any Markdown folder with Node 24+ — open the workspace in your browser, or
+              expose your vault to AI agents over local stdio MCP.
             </p>
             <ul className="nl-get-list">
-              <li><Check className="size-3" aria-hidden="true" />No install — runs via npx</li>
+              <li><Check className="size-3" aria-hidden="true" />No install — runs directly via Node/npx</li>
               <li><Check className="size-3" aria-hidden="true" />Reads the folder you already have</li>
-              <li><Check className="size-3" aria-hidden="true" />Opens in your default browser</li>
+              <li><Check className="size-3" aria-hidden="true" />14-tool local MCP server (--read-only supported)</li>
             </ul>
+            <div className="flex items-center gap-1.5" role="group" aria-label="CLI command mode">
+              <Button
+                type="button"
+                size="sm"
+                variant={cliMode === 'workspace' ? 'secondary' : 'ghost'}
+                className="h-7 px-2.5 text-xs"
+                aria-pressed={cliMode === 'workspace'}
+                onClick={() => { setCliMode('workspace'); setCopied(false); }}
+              >
+                Workspace
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={cliMode === 'mcp' ? 'secondary' : 'ghost'}
+                className="h-7 px-2.5 text-xs"
+                aria-pressed={cliMode === 'mcp'}
+                onClick={() => { setCliMode('mcp'); setCopied(false); }}
+              >
+                MCP server
+              </Button>
+            </div>
             <div className="nl-get-terminal">
-              <code>{CLI_COMMAND}</code>
+              <code>{activeCommand}</code>
               <Button
                 type="button"
                 variant="ghost"
@@ -1108,7 +1133,7 @@ function DownloadSection() {
               </Button>
             </div>
             <div className="nl-get-foot">
-              <p className="nl-get-note">macOS · Windows · Linux · Requires Node.js 24+</p>
+              <p className="nl-get-note">macOS · Windows · Linux · Requires Node.js 24+ · 100% local &amp; free</p>
             </div>
           </article>
 

@@ -24,6 +24,8 @@
     "electron:pack:win": "pnpm build && pnpm electron:build && electron-builder --win --dir",
     "electron:dist": "pnpm build && pnpm electron:build && electron-builder",
     "electron:dist:win": "pnpm build && pnpm electron:build && electron-builder --win",
+    "mcp:build": "node scripts/build-mcp.mjs",
+    "mcp": "node bin/nodus.mjs mcp",
     "bench:search": "vitest run benchmark/search-performance.benchmark.ts",
     "bench:databases": "vitest run benchmark/database-rows.benchmark.ts benchmark/database-query.benchmark.ts benchmark/formula-evaluation.benchmark.ts benchmark/relation-backlinks.benchmark.ts",
     "bench:graph": "vitest run benchmark/graph.benchmark.ts",
