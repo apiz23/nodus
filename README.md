@@ -7,7 +7,7 @@ Your entire workspace lives on disk as plain `.md` files and JSON schemas with z
 ## Key Differentiators
 
 - **Zero plugin setup** — Kanban boards, relational databases, and project dashboards work out of the box without configuring community plugins.
-- **Plain Markdown + JSON** — Everything is stored as standard files you can inspect, diff, commit inside any Git repo, and point AI coding agents at directly.
+- **Plain Markdown + JSON + Local MCP** — Everything is stored as standard files you can inspect, diff, commit inside any Git repo, and connect AI agents to directly over a free, local `stdio` MCP server (`nodus mcp`).
 - **Cross-project `Today` view** — Combines `daily/YYYY-MM-DD.md` with a live `Doing` / `Due Today` rollup across every project so deadlines never slip across multiple repos or courses.
 - **Future-proof storage boundary** — File persistence sits behind [`VaultStorageProvider`](src/storage/provider.ts) (`LocalFsProvider` today), ready for optional Bring-Your-Own-Supabase sync on the roadmap.
 
@@ -41,11 +41,23 @@ Or launch Nodus directly on any local folder / repository:
 npx . ./path-to-folder
 ```
 
+Or expose your vault to AI agents (Hermes, Antigravity, Claude Code, Cursor, Codex) over local stdio MCP:
+
+```sh
+node bin/nodus.mjs mcp --vault ./path-to-folder
+# Read-only mode:
+node bin/nodus.mjs mcp --vault ./path-to-folder --read-only
+```
+
+See [docs/mcp-server.md](docs/mcp-server.md) for the full 14-tool reference and client config snippets.
+
 ## Workspace & Commands Reference
 
 | Command | Purpose |
 |---|---|
 | `npx . ./path-to-folder` | Open any local directory as a Nodus project brain (`--port`, `--create`, `--no-open`, `--no-seed`) |
+| `node bin/nodus.mjs mcp --vault ./path-to-folder` | Start the local stdio MCP server for AI agents (`--read-only`, `--create`) |
+| `pnpm mcp:build` | Bundle the standalone local MCP server to `dist-mcp/server.mjs` |
 | `pnpm dev` | Start the Vite dev server and local workspace API (`ui/vite.config.ts`) |
 | `pnpm typecheck` | Run TypeScript checks across root and UI configs (`tsconfig.json`, `tsconfig.ui.json`) |
 | `pnpm test` | Run the automated Vitest suite |

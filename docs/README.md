@@ -36,6 +36,7 @@ This page is the documentation index. The root [README](../README.md) is the sin
 - [Phase 31 automation workflow scope and journal proposal](phase31-automation-workflow.md)
 - [Templates](templates.md)
 - [Workspace customization](workspace-customization.md)
+- [Local MCP server (AI agents)](mcp-server.md)
 
 ## Architecture, testing, and performance
 
