@@ -269,7 +269,11 @@ export class SupabaseStorageProvider implements VaultStorageProvider {
     this.workspaceId = workspaceId;
     this.tableName = options.tableName ?? SUPABASE_BYOB_DEFAULT_TABLE;
     this.bucketName = options.bucketName ?? SUPABASE_BYOB_DEFAULT_BUCKET;
-    this.fetchFn = options.fetchImpl ?? fetch;
+    const baseFetch = options.fetchImpl ?? fetch;
+    // Never follow HTTP redirects: a 3xx target would receive the `apikey` /
+    // `Authorization` headers cross-origin or over plain HTTP, leaking the
+    // anon key and bypassing `normalizeSupabaseUrl`'s HTTPS validation.
+    this.fetchFn = (input, init) => baseFetch(input, { ...init, redirect: 'error' });
   }
 
   private headers(extra?: Record<string, string>): Record<string, string> {

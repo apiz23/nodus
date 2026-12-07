@@ -594,6 +594,7 @@ export function createLocalApiMiddleware(
     }
 
     checkOrigin(req);
+    checkHost(req);
 
     const method = req.method ?? 'GET';
     const path = url.pathname.replace(/\/+$/, '') || '/';
@@ -863,17 +864,26 @@ export function createLocalApiMiddleware(
       requireAllowedKeys(body, ['supabaseUrl', 'anonKey', 'workspaceId'], 'request');
       const vault = await getVault();
       const stored = await readByobConfig(vault.root).catch(() => null);
-      const supabaseUrl = typeof body.supabaseUrl === 'string' && body.supabaseUrl.trim() !== ''
+      const suppliedUrl = typeof body.supabaseUrl === 'string' && body.supabaseUrl.trim() !== ''
         ? body.supabaseUrl
-        : stored?.supabaseUrl;
-      const anonKey = typeof body.anonKey === 'string' && body.anonKey.trim() !== ''
+        : undefined;
+      const suppliedKey = typeof body.anonKey === 'string' && body.anonKey.trim() !== ''
         ? body.anonKey
-        : stored?.anonKey;
+        : undefined;
+      const supabaseUrl = suppliedUrl ?? stored?.supabaseUrl;
+      const anonKey = suppliedKey ?? stored?.anonKey;
       const workspaceId = typeof body.workspaceId === 'string' && body.workspaceId.trim() !== ''
         ? body.workspaceId
         : (stored?.workspaceId ?? 'default');
       if (!supabaseUrl || !anonKey) {
         throw new ApiError(400, 'INVALID_INPUT', 'Provide supabaseUrl and anonKey (or save BYOB settings first).');
+      }
+      // Never send the stored anon key to a different URL origin than the one it
+      // was bound to. The caller must supply the key explicitly for a new URL.
+      const suppliedOrigin = suppliedUrl === undefined ? null : supabaseUrlOrigin(suppliedUrl);
+      const storedOrigin = stored === null || stored.supabaseUrl === '' ? null : supabaseUrlOrigin(stored.supabaseUrl);
+      if (suppliedUrl !== undefined && suppliedKey === undefined && suppliedOrigin !== null && storedOrigin !== null && suppliedOrigin !== storedOrigin) {
+        throw new ApiError(400, 'INVALID_INPUT', 'Supabase URL changed; provide the anon key for the new project.');
       }
       const provider = new SupabaseStorageProvider({
         supabaseUrl,
@@ -3235,6 +3245,41 @@ function checkOrigin(req: IncomingMessage): void {
   if (origin === undefined) return;
   if (!allowedOrigins().includes(origin)) {
     throw new ApiError(403, 'FORBIDDEN', 'This local API only accepts requests from the local UI');
+  }
+}
+
+/**
+ * Rejects requests whose `Host` header is not a loopback hostname. This blocks
+ * DNS rebinding, where a browser resolves an attacker-controlled domain to
+ * `127.0.0.1` and sends `Host: attacker.example:<port>` with no `Origin` header
+ * (same-origin from the browser's perspective), which `checkOrigin` alone would
+ * let through.
+ */
+function checkHost(req: IncomingMessage): void {
+  const host = req.headers.host;
+  if (host === undefined) return;
+  let hostname: string;
+  try {
+    hostname = new URL(`http://${host}`).hostname;
+  } catch {
+    throw new ApiError(403, 'FORBIDDEN', 'Invalid Host header.');
+  }
+  if (!isLoopbackHostname(hostname)) {
+    throw new ApiError(403, 'FORBIDDEN', 'This local API only accepts requests addressed to localhost.');
+  }
+}
+
+function isLoopbackHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return lower === 'localhost' || lower === '127.0.0.1' || lower === '::1' || lower === '[::1]';
+}
+
+/** Returns the normalized origin of a Supabase URL, or null when it is invalid. */
+function supabaseUrlOrigin(rawUrl: string): string | null {
+  try {
+    return new URL(rawUrl.trim().replace(/\/+$/, '')).origin;
+  } catch {
+    return null;
   }
 }
 
