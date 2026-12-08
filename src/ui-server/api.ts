@@ -184,6 +184,7 @@ export function createLocalApiMiddleware(
   const preferencesFile = options.preferencesPath ?? applicationPreferencesPath();
   const defaultVaultPath = resolve(options.defaultVaultPath ?? options.vaultPath);
   let vaultPromise: Promise<FileSystemVault> | undefined;
+  let activeVault: FileSystemVault | undefined;
   const ownedVaults = new Set<FileSystemVault>();
   let setupState: UiVaultSetupState | null = null;
   let startupPromise: Promise<void> | undefined;
@@ -363,7 +364,7 @@ export function createLocalApiMiddleware(
     vault.startDatabaseSnapshotLifecycle({
       onInvalidate: markProjectionCachesDirty,
       onFileChange: (filename, event) => {
-        if (activeVaultPath !== vault.root) return;
+        if (activeVault !== vault) return;
         const scope = classifyVaultFileChange(filename, event);
         if (scope !== null) scheduleVaultChangeBroadcast(vault.root, scope);
       },
@@ -472,7 +473,11 @@ export function createLocalApiMiddleware(
       throw new ApiError(409, 'VAULT_SETUP_REQUIRED', setupState?.message ?? 'Choose a vault to continue.');
     }
     if (vaultPromise === undefined) {
-      vaultPromise = FileSystemVault.open(activeVaultPath).then((vault) => { ownedVaults.add(vault); return vault; }).catch((error: unknown) => {
+      vaultPromise = FileSystemVault.open(activeVaultPath).then((vault) => {
+        ownedVaults.add(vault);
+        activeVault = vault;
+        return vault;
+      }).catch((error: unknown) => {
         vaultPromise = undefined;
         throw error;
       });
@@ -528,6 +533,7 @@ export function createLocalApiMiddleware(
       sqliteCaches.delete(previous);
     }
     ownedVaults.add(nextVault);
+    activeVault = nextVault;
     activeVaultPath = nextVault.root;
     vaultPromise = Promise.resolve(nextVault);
     setupState = null;
@@ -598,6 +604,10 @@ export function createLocalApiMiddleware(
 
     const method = req.method ?? 'GET';
     const path = url.pathname.replace(/\/+$/, '') || '/';
+
+    if (method === 'GET' && path === '/api/health') {
+      return sendJson(res, 200, { ok: true });
+    }
 
     if (method === 'GET' && path === '/api/events') {
       await ensureStartup();
@@ -1998,6 +2008,7 @@ export function createLocalApiMiddleware(
       for (const vault of ownedVaults) vault.dispose();
       closeSqliteCaches();
       ownedVaults.clear();
+      activeVault = undefined;
       vaultPromise = undefined;
       indexes.clear();
       relationIndexes.clear();

@@ -107,11 +107,13 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
   const text = await response.text();
   let body: unknown = undefined;
+  let invalidJson = false;
   if (text.length > 0) {
     try {
       body = JSON.parse(text);
     } catch {
       body = undefined;
+      invalidJson = text.trim().length > 0;
     }
   }
 
@@ -130,13 +132,17 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       | undefined;
     throw new ApiError(
       response.status,
-      errorBody?.error?.code ?? 'REQUEST_FAILED',
-      errorBody?.error?.message ?? `Request failed with status ${response.status}.`,
+      errorBody?.error?.code ?? (invalidJson ? 'LOCAL_API_UNAVAILABLE' : 'REQUEST_FAILED'),
+      errorBody?.error?.message ?? (invalidJson ? 'Local Nodus API is not running on this host.' : `Request failed with status ${response.status}.`),
       errorBody?.error?.currentHash,
       errorBody?.error?.issues,
       errorBody?.error?.paths,
       errorBody?.error?.structuredDataIssues,
     );
+  }
+
+  if (invalidJson) {
+    throw new ApiError(response.status, 'LOCAL_API_UNAVAILABLE', 'Local Nodus API is not running on this host.');
   }
 
   const method = (init?.method ?? 'GET').toUpperCase();

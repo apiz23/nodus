@@ -1856,18 +1856,30 @@ export default function App() {
 
   if (status === null && statusError !== null) {
     return (
-      <div className="flex min-h-dvh flex-col items-center justify-center px-6 text-center">
+      <div className="flex min-h-dvh flex-col items-center justify-center bg-background px-6 text-center text-foreground">
         <div className="mb-4 grid size-10 place-items-center rounded-lg bg-primary text-base font-semibold text-primary-foreground">
           N
         </div>
-        <h1 className="text-xl font-semibold tracking-tight">Cannot open the local vault</h1>
-        <p className="mt-2 max-w-[52ch] text-sm text-muted-foreground">{statusError}</p>
+        <h1 className="text-xl font-semibold tracking-tight">Local workspace not connected</h1>
+        <p className="mt-2 max-w-[54ch] text-sm text-muted-foreground">
+          Nodus keeps your vault on your own device and does not have a hosted online workspace yet.
+          Download the desktop app or run Nodus locally to open a vault folder.
+        </p>
         <pre className="mt-4 max-w-full overflow-auto rounded-md border bg-muted/40 px-3 py-2 text-left font-mono text-[11px]">
-          NODUS_VAULT=C:\path\to\your\vault pnpm dev
+          pnpm dev
         </pre>
-        <Button type="button" className="mt-5" onClick={() => void refreshStatus()}>
-          Try again
-        </Button>
+        <p className="mt-2 max-w-[54ch] text-xs text-muted-foreground">{statusError}</p>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+          <Button asChild>
+            <a href="/">Back to landing page</a>
+          </Button>
+          <Button asChild variant="outline">
+            <a href="/#download">Download Nodus</a>
+          </Button>
+          <Button type="button" variant="ghost" onClick={() => void refreshStatus()}>
+            Try again
+          </Button>
+        </div>
       </div>
     );
   }

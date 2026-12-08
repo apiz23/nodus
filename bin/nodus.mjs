@@ -89,6 +89,15 @@ async function main() {
     return;
   }
 
+  const major = Number.parseInt(process.versions.node.split('.')[0] ?? '0', 10);
+  if (!Number.isFinite(major) || major < 24) {
+    process.stderr.write(
+      `Nodus requires Node.js >= 24.0.0 (running v${process.versions.node}). Install Node 24+ (e.g. via nvm or fnm) and retry.\n`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+
   let workspacePath;
   try {
     workspacePath = await resolveFolder(options.targetFolder, options.create);
@@ -105,38 +114,56 @@ async function main() {
   }
 
   const configFile = join(packageRoot, 'ui/vite.config.ts');
-  const distIndex = join(packageRoot, 'dist/index.html');
+  const distDir = join(packageRoot, 'dist');
+  const distIndex = join(distDir, 'index.html');
+  const distCliEntry = join(packageRoot, 'dist-cli/server.mjs');
+  const useStandaloneCli = !options.devMode && existsSync(distIndex) && existsSync(distCliEntry);
   const usePreview = !options.devMode && existsSync(distIndex);
-  const { createServer, preview } = await import('vite');
 
   let closeHandle;
   let actualPort;
 
-  if (usePreview) {
-    const server = await preview({
-      configFile,
-      preview: {
-        host: options.host,
-        port: options.port,
-        strictPort: false,
-      },
+  if (useStandaloneCli) {
+    const { startDesktopServer } = await import(pathToFileURL(distCliEntry).href);
+    const handle = await startDesktopServer({
+      distDir,
+      defaultVaultPath: workspacePath,
+      configuredVaultPath: workspacePath,
+      preferencesPath: process.env.NODUS_PREFERENCES_PATH,
+      autoSeedStarter: options.autoSeed,
+      host: options.host,
+      port: options.port,
     });
-    const addr = server.httpServer?.address();
-    actualPort = typeof addr === 'object' && addr !== null ? addr.port : options.port;
-    closeHandle = () => new Promise((resolveClose) => server.httpServer.close(() => resolveClose()));
+    actualPort = handle.port;
+    closeHandle = () => handle.stop();
   } else {
-    const server = await createServer({
-      configFile,
-      server: {
-        host: options.host,
-        port: options.port,
-        strictPort: false,
-      },
-    });
-    await server.listen();
-    const addr = server.httpServer?.address();
-    actualPort = typeof addr === 'object' && addr !== null ? addr.port : options.port;
-    closeHandle = () => server.close();
+    const { createServer, preview } = await import('vite');
+    if (usePreview) {
+      const server = await preview({
+        configFile,
+        preview: {
+          host: options.host,
+          port: options.port,
+          strictPort: false,
+        },
+      });
+      const addr = server.httpServer?.address();
+      actualPort = typeof addr === 'object' && addr !== null ? addr.port : options.port;
+      closeHandle = () => new Promise((resolveClose) => server.httpServer.close(() => resolveClose()));
+    } else {
+      const server = await createServer({
+        configFile,
+        server: {
+          host: options.host,
+          port: options.port,
+          strictPort: false,
+        },
+      });
+      await server.listen();
+      const addr = server.httpServer?.address();
+      actualPort = typeof addr === 'object' && addr !== null ? addr.port : options.port;
+      closeHandle = () => server.close();
+    }
   }
 
   const origin = `http://${options.host}:${actualPort}`;

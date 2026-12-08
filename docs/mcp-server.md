@@ -18,8 +18,10 @@ Nodus includes a **local, zero-dependency Model Context Protocol (MCP) server** 
 ## CLI Usage
 
 ```sh
+npx @apiz23/nodus mcp [path-to-vault] [options]
+npx @apiz23/nodus mcp --vault <path-to-vault> [options]
+# Or from a source checkout:
 nodus mcp [path-to-vault] [options]
-nodus mcp --vault <path-to-vault> [options]
 ```
 
 ### Options
