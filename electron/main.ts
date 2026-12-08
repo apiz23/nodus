@@ -1,4 +1,4 @@
-import electron, { type BrowserWindow, type BrowserWindowConstructorOptions } from 'electron';
+import electron, { type BrowserWindow, type BrowserWindowConstructorOptions, type WebContents } from 'electron';
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,13 +54,77 @@ function isAllowedPreviewPopup(rawUrl: string, expectedOrigin: string): boolean 
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol === 'blob:') {
-      return parsed.pathname.startsWith(expectedOrigin) || parsed.origin === expectedOrigin;
+      return parsed.origin === expectedOrigin
+        || parsed.pathname === expectedOrigin
+        || parsed.pathname.startsWith(`${expectedOrigin}/`);
     }
     return parsed.origin === expectedOrigin && PREVIEW_API_PATHS.has(parsed.pathname);
   } catch {
     return false;
   }
 }
+
+/**
+ * Applies navigation, popup, and webview containment to every webContents:
+ * the main window, the sandboxed HTML preview popups it opens, and any future
+ * child windows. Attaching these only to `createMainWindow` left popup windows
+ * unguarded, so a vault HTML document could navigate its preview window to an
+ * arbitrary external origin.
+ */
+function attachWebContentsGuards(contents: WebContents, expectedOrigin: string): void {
+  // Never allow <webview> tags inside any renderer.
+  contents.on('will-attach-webview', (event) => {
+    event.preventDefault();
+  });
+
+  // Keep top-level navigation strictly inside the local Nodus origin.
+  contents.on('will-navigate', (event, navigationUrl) => {
+    if (isAllowedInAppOrigin(navigationUrl, expectedOrigin)) {
+      return;
+    }
+    event.preventDefault();
+    if (isExternalSafeUrl(navigationUrl)) {
+      void shell.openExternal(navigationUrl);
+    }
+  });
+
+  // Handle target="_blank" / window.open securely.
+  contents.setWindowOpenHandler(({ url }) => {
+    if (isAllowedPreviewPopup(url, expectedOrigin)) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 980,
+          height: 740,
+          title: 'Nodus Preview',
+          ...(existsSync(iconPath) ? { icon: iconPath } : {}),
+          backgroundColor: currentBackgroundColor(),
+          webPreferences: {
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+            webSecurity: true,
+            allowRunningInsecureContent: false,
+          },
+        },
+      };
+    }
+
+    if (isExternalSafeUrl(url) && !isAllowedInAppOrigin(url, expectedOrigin)) {
+      void shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+}
+
+// Apply containment guards to the main window, HTML preview popups, and any
+// child webContents created later. `appOrigin` is set before the first window
+// loads, so every window is covered.
+app.on('web-contents-created', (_event, contents) => {
+  if (appOrigin !== null) {
+    attachWebContentsGuards(contents, appOrigin);
+  }
+});
 
 async function pickVaultFolder(): Promise<string | null> {
   const owner = ElectronBrowserWindow.getFocusedWindow() ?? mainWindow ?? undefined;
@@ -75,7 +139,7 @@ async function pickVaultFolder(): Promise<string | null> {
   return result.filePaths[0] ?? null;
 }
 
-function createMainWindow(targetUrl: string, expectedOrigin: string): BrowserWindow {
+function createMainWindow(targetUrl: string): BrowserWindow {
   const options: BrowserWindowConstructorOptions = {
     width: 1320,
     height: 860,
@@ -104,49 +168,8 @@ function createMainWindow(targetUrl: string, expectedOrigin: string): BrowserWin
     }
   });
 
-  // Never allow <webview> tags inside the renderer.
-  win.webContents.on('will-attach-webview', (event) => {
-    event.preventDefault();
-  });
-
-  // Keep top-level navigation strictly inside the local Nodus origin.
-  win.webContents.on('will-navigate', (event, navigationUrl) => {
-    if (isAllowedInAppOrigin(navigationUrl, expectedOrigin)) {
-      return;
-    }
-    event.preventDefault();
-    if (isExternalSafeUrl(navigationUrl)) {
-      void shell.openExternal(navigationUrl);
-    }
-  });
-
-  // Handle target="_blank" / window.open securely.
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (isAllowedPreviewPopup(url, expectedOrigin)) {
-      return {
-        action: 'allow',
-        overrideBrowserWindowOptions: {
-          width: 980,
-          height: 740,
-          title: 'Nodus Preview',
-          ...(existsSync(iconPath) ? { icon: iconPath } : {}),
-          backgroundColor: currentBackgroundColor(),
-          webPreferences: {
-            contextIsolation: true,
-            nodeIntegration: false,
-            sandbox: true,
-            webSecurity: true,
-            allowRunningInsecureContent: false,
-          },
-        },
-      };
-    }
-
-    if (isExternalSafeUrl(url) && !isAllowedInAppOrigin(url, expectedOrigin)) {
-      void shell.openExternal(url);
-    }
-    return { action: 'deny' };
-  });
+  // Navigation, popup, and webview containment is applied to every webContents
+  // by the app-level `web-contents-created` handler, including preview popups.
 
   win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (!isMainFrame || errorCode === -3) return;
@@ -231,7 +254,7 @@ if (!gotSingleInstanceLock) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
     } else if (appUrl && appOrigin) {
-      mainWindow = createMainWindow(appUrl, appOrigin);
+      mainWindow = createMainWindow(appUrl);
     }
   });
 
@@ -252,7 +275,7 @@ if (!gotSingleInstanceLock) {
 
   app.on('activate', () => {
     if (ElectronBrowserWindow.getAllWindows().length === 0 && appUrl && appOrigin) {
-      mainWindow = createMainWindow(appUrl, appOrigin);
+      mainWindow = createMainWindow(appUrl);
     }
   });
 
@@ -273,13 +296,13 @@ if (!gotSingleInstanceLock) {
       installApplicationMenu({
         onNewWindow: () => {
           if (appUrl && appOrigin) {
-            createMainWindow(appUrl, appOrigin);
+            createMainWindow(appUrl);
           }
         },
         getFocusedWindow: () => ElectronBrowserWindow.getFocusedWindow() ?? mainWindow,
       });
 
-      mainWindow = createMainWindow(appUrl, appOrigin);
+      mainWindow = createMainWindow(appUrl);
 
       if (process.env.NODUS_DESKTOP_LOG_READY === '1') {
         process.stdout.write(`NODUS_DESKTOP_READY ${appUrl}\n`);

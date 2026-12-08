@@ -2619,7 +2619,7 @@ export class FileSystemVault implements VaultStorage, NoteStore, DatabaseStore {
     const listed = await lstat(directory);
     if (!listed.isDirectory() || listed.isSymbolicLink()) throw new StorageError('UNSAFE_PATH', 'Refusing to remove a symlink or non-directory import transaction.');
     const actual = await realpath(directory);
-    assertInsideRoot(root, actual, IMPORT_TRANSACTION_DIR);
+    await assertInsideRoot(root, actual, IMPORT_TRANSACTION_DIR);
     const info = await lstat(actual);
     if (!info.isDirectory() || info.isSymbolicLink()) throw new StorageError('UNSAFE_PATH', 'Refusing to remove an unsafe import transaction directory.');
     await rm(actual, { recursive: true, force: false });

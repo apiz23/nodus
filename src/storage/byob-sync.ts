@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile, stat, unlink } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, realpath, stat, unlink } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { projectNoteProperties } from '../database/note-properties.js';
 import type { DatabaseDefinition } from '../database/schema.js';
 import { readPageIcon } from '../ui-server/page-icon.js';
 import { writeFileAtomic } from './fs/atomic.js';
 import { LocalFsProvider } from './fs/local-provider.js';
-import { isInsideRoot } from './fs/safe-path.js';
+import { assertInsideRoot, assertNotSymlink, resolveInsideRoot } from './fs/safe-path.js';
 import { FileSystemVault } from './fs/vault.js';
 import { StorageError } from './errors.js';
 import type { FileMeta } from './provider.js';
@@ -254,6 +254,11 @@ function maskAnonKey(key: string): string | null {
   return `${trimmed.slice(0, 4)}…${trimmed.slice(-4)}`;
 }
 
+/** Returns the normalized origin of an already-validated Supabase URL. */
+function supabaseUrlOrigin(url: string): string {
+  return new URL(url).origin;
+}
+
 export function toPublicByobConfig(config: ByobSyncConfig | null): PublicByobSyncConfig | null {
   if (config === null) return null;
   return {
@@ -317,11 +322,22 @@ export async function saveByobConfig(
     throw new StorageError('INVALID_INPUT', 'Supabase URL is required.');
   }
   const supabaseUrl = normalizeSupabaseUrl(rawUrl);
-  const anonKey = input.anonKey !== undefined && input.anonKey.trim() !== ''
+  const suppliedAnonKey = input.anonKey !== undefined && input.anonKey.trim() !== ''
     ? input.anonKey.trim()
-    : (existing?.anonKey ?? '');
+    : null;
+  const anonKey = suppliedAnonKey ?? (existing?.anonKey ?? '');
   if (anonKey === '') {
     throw new StorageError('INVALID_INPUT', 'Supabase anon key is required.');
+  }
+  // Bind the stored credential to the URL origin: falling back to the existing
+  // anon key while changing the project URL would silently persist the secret
+  // against a new origin.
+  if (
+    suppliedAnonKey === null &&
+    existing !== null &&
+    supabaseUrlOrigin(supabaseUrl) !== supabaseUrlOrigin(existing.supabaseUrl)
+  ) {
+    throw new StorageError('INVALID_INPUT', 'Supabase URL changed; re-enter the anon key for the new project.');
   }
 
   const workspaceId = (input.workspaceId ?? existing?.workspaceId ?? 'default').trim();
@@ -335,10 +351,19 @@ export async function saveByobConfig(
     workspaceId,
     enabled: input.enabled ?? true,
   };
+  // Store the plaintext anon key with owner-only permissions and keep the
+  // containing directory private so a shared or Git-synced vault does not
+  // expose the credential to other local users.
+  const configDirectory = join(vaultRoot, '.nodus');
+  await mkdir(configDirectory, { recursive: true, mode: 0o700 });
+  await chmod(configDirectory, 0o700).catch(() => undefined);
+  const configPath = configPathFor(vaultRoot);
   await writeFileAtomic(
-    configPathFor(vaultRoot),
+    configPath,
     `${JSON.stringify({ format: CONFIG_FORMAT, version: CONFIG_VERSION, ...next }, null, 2)}\n`,
+    { mode: 0o600 },
   );
+  await chmod(configPath, 0o600).catch(() => undefined);
   return next;
 }
 
@@ -426,12 +451,37 @@ async function collectLocalTextMap(local: LocalFsProvider): Promise<Map<string, 
 }
 
 function isSyncableBinaryPath(path: string): boolean {
+  // Reject traversal, empty, and dotfile segments so managed metadata such as
+  // `.nodus/byob-sync.json` and hidden files can never be treated as syncable.
+  if (path.split('/').some((segment) => segment === '' || segment === '.' || segment === '..' || segment.startsWith('.'))) {
+    return false;
+  }
   if (path.startsWith('attachments/')) return path.length > 'attachments/'.length;
   if (!SYNC_TEXT_PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))) return false;
   const filename = path.split('/').at(-1) ?? '';
   const dot = filename.lastIndexOf('.');
   if (dot <= 0) return false;
   return SYNC_BINARY_EXTENSIONS.has(filename.slice(dot).toLowerCase());
+}
+
+/**
+ * Validates a binary attachment path for local filesystem I/O and returns its
+ * absolute path inside the vault. Mirrors `LocalFsProvider.validateTarget`:
+ * lexical containment, realpath containment (defeats directory symlinks), and
+ * a leaf symlink check. Must be called before any read/write/unlink of binary
+ * sync data.
+ */
+async function validateBinaryTarget(vaultRoot: string, relPath: string): Promise<string> {
+  if (!isSyncableBinaryPath(relPath)) {
+    throw new StorageError('UNSAFE_PATH', `"${relPath}" is not a syncable binary path.`);
+  }
+  // Resolve against the real vault root so the lexical prefix check and the
+  // realpath ancestor check agree (the configured root may itself be a symlink).
+  const realRoot = await realpath(vaultRoot);
+  const absolute = resolveInsideRoot(realRoot, relPath);
+  await assertInsideRoot(realRoot, absolute, relPath);
+  await assertNotSymlink(absolute, relPath);
+  return absolute;
 }
 
 async function collectLocalBinaryMap(vaultRoot: string): Promise<Map<string, { size: number; hash: string }>> {
@@ -617,6 +667,9 @@ export async function syncByobVault(
   ]);
 
   for (const relPath of [...binaryPaths].sort((a, b) => a.localeCompare(b))) {
+    // Skip legacy or otherwise non-syncable state entries (for example a
+    // dotfile path recorded by an older build) instead of aborting the sync.
+    if (!isSyncableBinaryPath(relPath)) continue;
     const localEntry = localBinaries.get(relPath);
     const remoteHash = remoteManifest[relPath] ?? null;
     const localHash = localEntry?.hash ?? null;
@@ -653,14 +706,15 @@ export async function syncByobVault(
     }
 
     if (action === 'push') {
-      const bytes = await readFile(join(vaultRoot, relPath));
+      const target = await validateBinaryTarget(vaultRoot, relPath);
+      const bytes = await readFile(target);
       await provider.uploadAttachment(relPath, bytes);
       nextManifest[relPath] = localHash!;
       nextBinaries[relPath] = { localHash: localHash!, remoteHash: localHash! };
       pushed.push(relPath);
     } else if (action === 'pull') {
       const bytes = await provider.downloadAttachment(relPath);
-      const target = join(vaultRoot, relPath);
+      const target = await validateBinaryTarget(vaultRoot, relPath);
       await mkdir(join(target, '..'), { recursive: true });
       await writeFileAtomic(target, bytes);
       nextManifest[relPath] = remoteHash!;
@@ -672,7 +726,8 @@ export async function syncByobVault(
       deletedRemote.push(relPath);
     } else if (action === 'delete-local') {
       try {
-        await unlink(join(vaultRoot, relPath));
+        const target = await validateBinaryTarget(vaultRoot, relPath);
+        await unlink(target);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       }
@@ -1042,6 +1097,9 @@ export async function deleteByobRemoteItem(
       }
     }
   } else {
+    if (!isSyncableBinaryPath(path)) {
+      throw new StorageError('UNSAFE_PATH', `"${path}" is not a syncable binary path.`);
+    }
     await provider.deleteAttachment(path);
     const remoteList = await provider.listFiles();
     const manifestMeta = remoteList.find((item) => item.path === ATTACHMENTS_MANIFEST_PATH);
@@ -1060,10 +1118,7 @@ export async function deleteByobRemoteItem(
     await writeByobSyncState(vaultRoot, state);
 
     if (input.alsoDeleteLocal) {
-      const absolute = join(vaultRoot, ...path.split('/'));
-      if (!(await isInsideRoot(vaultRoot, absolute))) {
-        throw new StorageError('UNSAFE_PATH', `"${path}" must stay inside the vault.`);
-      }
+      const absolute = await validateBinaryTarget(vaultRoot, path);
       try {
         await unlink(absolute);
         deletedLocal = true;
@@ -1157,10 +1212,10 @@ export async function syncByobItem(
     state.lastSyncAt = syncedAt;
     await writeByobSyncState(vaultRoot, state);
   } else {
-    const absolute = join(vaultRoot, ...path.split('/'));
-    if (!(await isInsideRoot(vaultRoot, absolute))) {
-      throw new StorageError('UNSAFE_PATH', `"${path}" must stay inside the vault.`);
+    if (!isSyncableBinaryPath(path)) {
+      throw new StorageError('UNSAFE_PATH', `"${path}" is not a syncable binary path.`);
     }
+    const absolute = await validateBinaryTarget(vaultRoot, path);
     if (mode === 'push') {
       const bytes = await readFile(absolute);
       contentHash = createHash('sha256').update(bytes).digest('hex');
