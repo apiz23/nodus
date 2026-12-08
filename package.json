@@ -1,15 +1,30 @@
 {
-  "name": "nodus",
-  "version": "0.1.1",
+  "name": "@apiz23/nodus",
+  "version": "0.1.2",
   "description": "Local-first, Markdown-native knowledge workspace: portable notes, typed databases, local storage, and a local React UI.",
   "author": "Nodus",
   "license": "Apache-2.0",
-  "private": true,
+  "homepage": "https://github.com/apiz23/nodus",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/apiz23/nodus.git"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "main": "dist-electron/main.mjs",
   "bin": {
     "nodus": "./bin/nodus.mjs"
   },
+  "files": [
+    "bin/",
+    "dist/",
+    "dist-cli/",
+    "dist-mcp/",
+    "README.md",
+    "LICENSE"
+  ],
   "engines": {
     "node": ">=24.0.0"
   },
@@ -25,6 +40,8 @@
     "electron:dist": "pnpm build && pnpm electron:build && electron-builder",
     "electron:dist:win": "pnpm build && pnpm electron:build && electron-builder --win",
     "mcp:build": "node scripts/build-mcp.mjs",
+    "cli:build": "node scripts/build-cli.mjs",
+    "prepack": "pnpm build && pnpm cli:build && pnpm mcp:build",
     "mcp": "node bin/nodus.mjs mcp",
     "bench:search": "vitest run benchmark/search-performance.benchmark.ts",
     "bench:databases": "vitest run benchmark/database-rows.benchmark.ts benchmark/database-query.benchmark.ts benchmark/formula-evaluation.benchmark.ts benchmark/relation-backlinks.benchmark.ts",

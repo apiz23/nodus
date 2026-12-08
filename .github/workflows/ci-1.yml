@@ -49,8 +49,17 @@ jobs:
       - name: Check UI TypeScript
         run: pnpm exec tsc -p tsconfig.ui.json --noEmit
 
+      - name: Check Electron TypeScript
+        run: pnpm exec tsc -p tsconfig.electron.json --noEmit
+
       - name: Run unit and integration tests
         run: pnpm test
 
       - name: Build production UI
         run: pnpm build
+
+      - name: Build CLI, MCP, and Electron bundles
+        run: |
+          pnpm cli:build
+          pnpm mcp:build
+          pnpm electron:build

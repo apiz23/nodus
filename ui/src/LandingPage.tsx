@@ -60,6 +60,10 @@ const GITHUB_URL = 'https://github.com/apiz23/nodus';
 const RELEASES_URL = 'https://github.com/apiz23/nodus/releases';
 const WORKSPACE_PATH = '/app';
 
+function isLoopbackHost(hostname: string): boolean {
+  return hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '[::1]';
+}
+
 const navLinks = [
   { href: '#features', label: 'Features' },
   { href: '#databases', label: 'Databases' },
@@ -92,7 +96,7 @@ function NavLink({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
-function LandingNav() {
+function LandingNav({ localWorkspaceAvailable }: { localWorkspaceAvailable: boolean }) {
   const [theme, setTheme] = useState<WorkspaceTheme>(() => {
     try { return readWorkspaceTheme(window.localStorage); } catch { return 'light'; }
   });
@@ -129,10 +133,17 @@ function LandingNav() {
             {theme === 'dark' ? <Sun /> : <Moon />}
           </Button>
           <Button asChild className="nl-nav-cta hidden sm:inline-flex">
-            <a href={WORKSPACE_PATH}>
-              Open workspace
-              <ArrowRight data-icon="inline-end" aria-hidden="true" />
-            </a>
+            {localWorkspaceAvailable ? (
+              <a href={WORKSPACE_PATH}>
+                Open workspace
+                <ArrowRight data-icon="inline-end" aria-hidden="true" />
+              </a>
+            ) : (
+              <a href="#download">
+                Get Nodus
+                <Download data-icon="inline-end" aria-hidden="true" />
+              </a>
+            )}
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -153,9 +164,15 @@ function LandingNav() {
                 </a>
               </DropdownMenuItem>
               <DropdownMenuItem asChild className="min-h-11 gap-2 px-2.5">
-                <a href={WORKSPACE_PATH}>
-                  Open workspace <ArrowRight className="ml-auto size-3.5" aria-hidden="true" />
-                </a>
+                {localWorkspaceAvailable ? (
+                  <a href={WORKSPACE_PATH}>
+                    Open workspace <ArrowRight className="ml-auto size-3.5" aria-hidden="true" />
+                  </a>
+                ) : (
+                  <a href="#download">
+                    Get Nodus <Download className="ml-auto size-3.5" aria-hidden="true" />
+                  </a>
+                )}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -429,7 +446,13 @@ function EditorFigure({ compact = false }: { compact?: boolean }) {
    Hero
    ------------------------------------------------------------------------- */
 
-function Hero({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> }) {
+function Hero({
+  sectionRef,
+  localWorkspaceAvailable,
+}: {
+  sectionRef: RefObject<HTMLElement | null>;
+  localWorkspaceAvailable: boolean;
+}) {
   useHeroMotion(sectionRef);
   return (
     <section ref={sectionRef} className="nl-hero" aria-labelledby="landing-hero-title">
@@ -455,18 +478,37 @@ function Hero({ sectionRef }: { sectionRef: RefObject<HTMLElement | null> }) {
           Dialog, or full-screen views, and sync to your own Supabase when you choose.
         </p>
         <div className="nl-hero-actions">
-          <Button asChild className="nl-cta h-12">
-            <a href={WORKSPACE_PATH}>
-              Start writing
-              <ArrowRight data-icon="inline-end" aria-hidden="true" />
-            </a>
-          </Button>
-          <Button asChild variant="outline" className="nl-cta nl-cta--outline h-12">
-            <a href="#download">
-              <Download data-icon="inline-start" aria-hidden="true" />
-              Download desktop app
-            </a>
-          </Button>
+          {localWorkspaceAvailable ? (
+            <>
+              <Button asChild className="nl-cta h-12">
+                <a href={WORKSPACE_PATH}>
+                  Open workspace
+                  <ArrowRight data-icon="inline-end" aria-hidden="true" />
+                </a>
+              </Button>
+              <Button asChild variant="outline" className="nl-cta nl-cta--outline h-12">
+                <a href="#download">
+                  <Download data-icon="inline-start" aria-hidden="true" />
+                  Download desktop app
+                </a>
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button asChild className="nl-cta h-12">
+                <a href="#download">
+                  <Download data-icon="inline-start" aria-hidden="true" />
+                  Download desktop app
+                </a>
+              </Button>
+              <Button asChild variant="outline" className="nl-cta nl-cta--outline h-12">
+                <a href="#download-cli">
+                  <Terminal data-icon="inline-start" aria-hidden="true" />
+                  Run via CLI
+                </a>
+              </Button>
+            </>
+          )}
           <Button asChild variant="outline" className="nl-cta nl-cta--outline h-12">
             <a href="#features">
               See how it works
@@ -1015,8 +1057,8 @@ function FilesSection() {
    Download / Desktop & CLI
    ------------------------------------------------------------------------- */
 
-const CLI_COMMAND = 'npx nodus ./my-vault --create';
-const MCP_COMMAND = 'npx nodus mcp --vault ./my-vault';
+const CLI_COMMAND = 'npx @apiz23/nodus ./my-vault --create';
+const MCP_COMMAND = 'npx @apiz23/nodus mcp --vault ./my-vault';
 
 function DownloadSection() {
   const [cliMode, setCliMode] = useState<'workspace' | 'mcp'>('workspace');
@@ -1051,7 +1093,7 @@ function DownloadSection() {
           <article className="nl-get-card nl-get-card--ink" data-reveal>
             <div className="nl-get-top">
               <span className="nl-get-icon"><Laptop className="size-4" aria-hidden="true" /></span>
-              <Badge variant="outline" className="nl-get-tag">macOS &amp; Windows · v0.1.1</Badge>
+              <Badge variant="outline" className="nl-get-tag">macOS &amp; Windows · v0.1.2</Badge>
             </div>
             <h3 className="nl-get-title">Desktop app</h3>
             <p className="nl-get-copy">
@@ -1083,7 +1125,7 @@ function DownloadSection() {
             </div>
           </article>
 
-          <article className="nl-get-card" data-reveal>
+          <article id="download-cli" className="nl-get-card scroll-mt-20" data-reveal>
             <div className="nl-get-top">
               <span className="nl-get-icon"><Terminal className="size-4" aria-hidden="true" /></span>
               <Badge variant="outline" className="nl-get-tag">Any OS</Badge>
@@ -1137,7 +1179,7 @@ function DownloadSection() {
             </div>
           </article>
 
-          <article className="nl-get-card" data-reveal>
+          <article id="download-cli" className="nl-get-card scroll-mt-20" data-reveal>
             <div className="nl-get-top">
               <span className="nl-get-icon"><Monitor className="size-4" aria-hidden="true" /></span>
               <Badge variant="outline" className="nl-get-tag">Coming next</Badge>
@@ -1262,7 +1304,7 @@ function FooterSunrise() {
   );
 }
 
-function LandingFooter() {
+function LandingFooter({ localWorkspaceAvailable }: { localWorkspaceAvailable: boolean }) {
   return (
     <footer className="nl-footer">
       <div className="nl-footer-inner">
@@ -1274,12 +1316,21 @@ function LandingFooter() {
               A note, a project, a new way to organize your thinking. Start in Nodus and keep your files close.
             </p>
             <div className="nl-footer-actions">
-              <Button asChild className="nl-footer-action h-12 focus-visible:ring-background focus-visible:ring-offset-2 focus-visible:ring-offset-[#000000]">
-                <a href={WORKSPACE_PATH}>
-                  Open your workspace
-                  <ArrowRight data-icon="inline-end" aria-hidden="true" />
-                </a>
-              </Button>
+              {localWorkspaceAvailable ? (
+                <Button asChild className="nl-footer-action h-12 focus-visible:ring-background focus-visible:ring-offset-2 focus-visible:ring-offset-[#000000]">
+                  <a href={WORKSPACE_PATH}>
+                    Open your workspace
+                    <ArrowRight data-icon="inline-end" aria-hidden="true" />
+                  </a>
+                </Button>
+              ) : (
+                <Button asChild className="nl-footer-action h-12 focus-visible:ring-background focus-visible:ring-offset-2 focus-visible:ring-offset-[#000000]">
+                  <a href="#download">
+                    <Download data-icon="inline-start" aria-hidden="true" />
+                    Get Nodus
+                  </a>
+                </Button>
+              )}
               <Button asChild variant="outline" className="nl-footer-ghost h-12 focus-visible:ring-background focus-visible:ring-offset-2 focus-visible:ring-offset-[#000000]">
                 <a href={RELEASES_URL} target="_blank" rel="noreferrer">
                   <Download data-icon="inline-start" aria-hidden="true" />
@@ -1304,7 +1355,11 @@ function LandingFooter() {
               <a href="#databases">Flexible databases</a>
               <a href="#philosophy">Your local files</a>
               <a href="#download">Download</a>
-              <a href={WORKSPACE_PATH}>Workspace</a>
+              {localWorkspaceAvailable ? (
+                <a href={WORKSPACE_PATH}>Workspace</a>
+              ) : (
+                <a href={RELEASES_URL} target="_blank" rel="noreferrer">Releases <ArrowUpRight className="size-3" aria-hidden="true" /></a>
+              )}
             </div>
             <div>
               <h3>Built in the open</h3>
@@ -1330,8 +1385,29 @@ function LandingFooter() {
 
 export default function LandingPage() {
   const [entranceReady, setEntranceReady] = useState(false);
+  const [localWorkspaceAvailable, setLocalWorkspaceAvailable] = useState(false);
   const heroRef = useRef<HTMLElement>(null);
   useRevealOnScroll();
+
+  useEffect(() => {
+    if (!isLoopbackHost(window.location.hostname)) return;
+    const controller = new AbortController();
+    void fetch('/api/health', {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    })
+      .then(async (response) => {
+        if (!response.ok) return;
+        const contentType = response.headers.get('content-type') ?? '';
+        if (!contentType.includes('application/json')) return;
+        const payload = (await response.json()) as { ok?: unknown };
+        if (payload.ok === true) setLocalWorkspaceAvailable(true);
+      })
+      .catch(() => {
+        // Static/online hosting has no local API server.
+      });
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -1362,9 +1438,9 @@ export default function LandingPage() {
       >
         Skip to content
       </a>
-      <LandingNav />
+      <LandingNav localWorkspaceAvailable={localWorkspaceAvailable} />
       <main id="main-content" tabIndex={-1} className="outline-none">
-        <Hero sectionRef={heroRef} />
+        <Hero sectionRef={heroRef} localWorkspaceAvailable={localWorkspaceAvailable} />
         <div className="nl-statement-wrap"><LandingStatement /></div>
         <Capabilities />
         <ProcessShowcase />
@@ -1373,7 +1449,7 @@ export default function LandingPage() {
         <FilesSection />
         <DownloadSection />
       </main>
-      <LandingFooter />
+      <LandingFooter localWorkspaceAvailable={localWorkspaceAvailable} />
     </div>
   );
 }

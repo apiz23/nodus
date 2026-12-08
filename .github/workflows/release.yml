@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Optional existing or new release tag (e.g. v0.1.1). Leave blank to build artifacts only.'
+        description: 'Optional existing or new release tag (e.g. v0.1.2). Leave blank to build artifacts only.'
         required: false
         default: ''
 

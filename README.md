@@ -38,12 +38,16 @@ Requires Node.js `>=24.0.0` and `pnpm`.
 Or launch Nodus directly on any local folder / repository:
 
 ```sh
+npx @apiz23/nodus ./path-to-folder
+# Or from a local checkout:
 npx . ./path-to-folder
 ```
 
 Or expose your vault to AI agents (Hermes, Antigravity, Claude Code, Cursor, Codex) over local stdio MCP:
 
 ```sh
+npx @apiz23/nodus mcp --vault ./path-to-folder
+# Or from a local checkout:
 node bin/nodus.mjs mcp --vault ./path-to-folder
 # Read-only mode:
 node bin/nodus.mjs mcp --vault ./path-to-folder --read-only
@@ -55,11 +59,14 @@ See [docs/mcp-server.md](docs/mcp-server.md) for the full 14-tool reference and 
 
 | Command | Purpose |
 |---|---|
-| `npx . ./path-to-folder` | Open any local directory as a Nodus project brain (`--port`, `--create`, `--no-open`, `--no-seed`) |
+| `npx @apiz23/nodus ./path-to-folder` | Open any local directory via the published CLI (`--port`, `--create`, `--no-open`, `--no-seed`) |
+| `npx . ./path-to-folder` | Open any local directory from a source checkout |
 | `node bin/nodus.mjs mcp --vault ./path-to-folder` | Start the local stdio MCP server for AI agents (`--read-only`, `--create`) |
+| `pnpm cli:build` | Bundle the standalone CLI server to `dist-cli/server.mjs` |
 | `pnpm mcp:build` | Bundle the standalone local MCP server to `dist-mcp/server.mjs` |
+| `pnpm electron:build` | Bundle Electron main and preload scripts to `dist-electron/` |
 | `pnpm dev` | Start the Vite dev server and local workspace API (`ui/vite.config.ts`) |
-| `pnpm typecheck` | Run TypeScript checks across root and UI configs (`tsconfig.json`, `tsconfig.ui.json`) |
+| `pnpm typecheck` | Run TypeScript checks across root, UI, and Electron configs |
 | `pnpm test` | Run the automated Vitest suite |
 | `pnpm build` | Build the production UI bundle |
 | `pnpm preview` | Serve the production build locally |
