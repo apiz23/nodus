@@ -23,11 +23,11 @@ jobs:
         include:
           - os: macos-latest
             artifact_name: nodus-macos
-            build_command: pnpm electron:dist
+            build_command: pnpm build && pnpm electron:build && pnpm exec electron-builder --publish never
             artifact_path: release/*.dmg
           - os: windows-latest
             artifact_name: nodus-windows
-            build_command: pnpm electron:dist:win
+            build_command: pnpm build && pnpm electron:build && pnpm exec electron-builder --win --publish never
             artifact_path: release/*.exe
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
