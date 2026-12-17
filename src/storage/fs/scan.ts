@@ -84,6 +84,10 @@ async function walkDirectory(
     }
 
     if (dirent.isDirectory()) {
+      // Dependency trees belong to tooling, not the vault. The snapshot watcher
+      // already ignores them; keep the inventory walk in agreement so opening a
+      // source-code project as a vault does not import vendored Markdown.
+      if (dirent.name.toLowerCase() === 'node_modules') continue;
       if (maxDepth !== undefined && childRelative.split('/').length > maxDepth) {
         issues.push({ code: 'INVALID_CONTENT', path: childRelative, message: `Directory depth exceeds the ${maxDepth}-segment import limit` });
         continue;

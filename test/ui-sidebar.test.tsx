@@ -141,20 +141,27 @@ describe('Sidebar note tree visibility across main sections', () => {
     expect(settingsNav).toContain('aria-current="page"');
   });
 
-  it('allows optional sections to be hidden and reordered while keeping All Notes and Settings pinned', () => {
-    const markup = renderSidebar('settings', { sectionOrder: ['templates', 'graph', 'discovery', 'insights', 'organization', 'databases'], hiddenSections: ['graph', 'databases'] });
-    expect(markup).toContain('All notes');
-    expect(markup).toContain('Settings');
-    expect(markup).toContain('Templates');
+  it('renders one focused primary navigation with plain-language hints and no unclear modules', () => {
+    const markup = renderSidebar('settings');
+    const expected = ['Today', 'Journal', 'Notes', 'Tasks', 'Databases', 'QA'];
+    let previous = -1;
+    for (const label of expected) {
+      const index = markup.indexOf(`title="${label} — `);
+      expect(index).toBeGreaterThan(previous);
+      previous = index;
+    }
     expect(markup).not.toContain('Local graph');
-    expect(markup).not.toContain('Databases');
-    expect(markup.indexOf('Templates')).toBeLessThan(markup.indexOf('Discovery'));
+    expect(markup).not.toContain('Knowledge health');
+    expect(markup).not.toContain('Smart organization');
+    expect(markup).not.toContain('From template');
+    expect(markup).not.toContain('Discovery');
+    expect(markup).toContain('Settings');
   });
 
-  it('does not mark a section as current on All notes for the selected note', () => {
+  it('does not mark a section as current on Notes for the selected note', () => {
     const markup = renderSidebar('notes');
-    const allNotesNav = markup.match(/<button[^>]*>[\s\S]*?<\/button>/g)?.find((b) => b.includes('All notes'));
-    expect(allNotesNav).toContain('aria-current="page"');
+    const notesNav = markup.match(/<button[^>]*>[\s\S]*?<\/button>/g)?.find((b) => b.includes('>Notes'));
+    expect(notesNav).toContain('aria-current="page"');
   });
 
   it('renders nested folder rows regardless of section', () => {
@@ -163,13 +170,14 @@ describe('Sidebar note tree visibility across main sections', () => {
     expect(markup).toContain('aria-current="location"');
   });
 
-  it('renders empty filesystem folders and discoverable note/folder actions', () => {
+  it('hides filesystem folders without openable pages and keeps tree and folder actions discoverable', () => {
     const markup = renderSidebar('notes', { notes: [], folders: ['Empty', 'notes/Research/Methods'] , selectedId: null });
-    expect(markup).toContain('Empty, 0 pages');
-    expect(markup).toContain('Research, 0 pages');
+    expect(markup).not.toContain('Empty, 0 pages');
+    expect(markup).not.toContain('Research, 0 pages');
+    expect(markup).toContain('No pages yet');
+    expect(markup).toContain('aria-label="Page tree options"');
     expect(markup).toContain('aria-label="New folder"');
     expect(markup).toContain('New note');
-    expect(markup).toContain('aria-label="Actions for Empty"');
   });
 
   it('renders contextual action menus for both folders and notes', () => {

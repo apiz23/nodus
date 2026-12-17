@@ -19,6 +19,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
@@ -32,6 +33,7 @@ import { SearchResultContext } from './SearchResultContext';
 import { PageIcon } from './PageIcon';
 
 const EXPANDED_KEY = 'nodus-page-tree-expanded';
+const SHOW_EMPTY_FOLDERS_KEY = 'nodus-page-tree-show-empty-folders';
 
 interface FolderNode {
   name: string;
@@ -156,7 +158,7 @@ function folderPaths(root: FolderNode): string[] {
   return paths;
 }
 
-function buildVisibleTreeRows(root: FolderNode, expanded: ReadonlySet<string>): VisibleTreeRow[] {
+function buildVisibleTreeRows(root: FolderNode, expanded: ReadonlySet<string>, showEmptyFolders: boolean): VisibleTreeRow[] {
   const noteCounts = new Map<FolderNode, number>();
   const count = (node: FolderNode): number => {
     let total = node.notes.length + node.htmlDocuments.length;
@@ -168,7 +170,9 @@ function buildVisibleTreeRows(root: FolderNode, expanded: ReadonlySet<string>): 
 
   const rows: VisibleTreeRow[] = [];
   const visit = (node: FolderNode, depth: number, parentFolderPath: string | null) => {
-    const folders = [...node.folders.values()].sort((a, b) => a.name.localeCompare(b.name));
+    const folders = [...node.folders.values()]
+      .filter((folder) => showEmptyFolders || (noteCounts.get(folder) ?? 0) > 0)
+      .sort((a, b) => a.name.localeCompare(b.name));
     const notes = [...node.notes].sort((a, b) => a.title.localeCompare(b.title));
     const htmlDocs = [...node.htmlDocuments].sort((a, b) => a.name.localeCompare(b.name));
     const setSize = folders.length + notes.length + htmlDocs.length;
@@ -210,6 +214,14 @@ function readExpanded(): Set<string> | null {
     return new Set(parsed);
   } catch {
     return null;
+  }
+}
+
+function readShowEmptyFolders(): boolean {
+  try {
+    return window.localStorage.getItem(SHOW_EMPTY_FOLDERS_KEY) === 'true';
+  } catch {
+    return false;
   }
 }
 
@@ -273,6 +285,7 @@ export function PageTree({
   const [expanded, setExpanded] = useState<Set<string>>(
     () => withFolderAncestors(readExpanded() ?? new Set(), initialNavigationPath ?? ''),
   );
+  const [showEmptyFolders, setShowEmptyFolders] = useState(readShowEmptyFolders);
   const [remoteDeleteNote, setRemoteDeleteNote] = useState<UiNoteSummary | null>(null);
   const [remoteDeleteAlsoLocal, setRemoteDeleteAlsoLocal] = useState(false);
   const [remoteActionBusy, setRemoteActionBusy] = useState(false);
@@ -321,7 +334,7 @@ export function PageTree({
       setRemoteActionBusy(false);
     }
   }
-  const visibleTreeRows = useMemo(() => buildVisibleTreeRows(tree, expanded), [tree, expanded]);
+  const visibleTreeRows = useMemo(() => buildVisibleTreeRows(tree, expanded, showEmptyFolders), [tree, expanded, showEmptyFolders]);
   const treeRowIndices = useMemo(() => new Map(visibleTreeRows.map((row, index) => [row.key, index])), [visibleTreeRows]);
   const [focusedTreeRowKey, setFocusedTreeRowKey] = useState<string | null>(null);
   const [treeScrollMargin, setTreeScrollMargin] = useState(0);
@@ -397,6 +410,14 @@ export function PageTree({
       // Storage may be unavailable; tree still works for this session.
     }
   }, [expanded]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SHOW_EMPTY_FOLDERS_KEY, String(showEmptyFolders));
+    } catch {
+      // Storage may be unavailable; the toggle still works for this session.
+    }
+  }, [showEmptyFolders]);
 
   const isSearching = query.trim() !== '' || filtersActive;
 
@@ -506,8 +527,10 @@ export function PageTree({
     setFolderBusy(true);
     setFolderSubmitError(null);
     try {
-      if (folderDialog.kind === 'create') await onCreateFolder(destination);
-      else if (folderDialog.folder !== null && !(await onMoveFolder(folderDialog.folder.storagePath, destination))) return;
+      if (folderDialog.kind === 'create') {
+        await onCreateFolder(destination);
+        setActionAnnouncement('Folder created. Empty folders stay hidden until they contain a page; use Page tree options to show them.');
+      } else if (folderDialog.folder !== null && !(await onMoveFolder(folderDialog.folder.storagePath, destination))) return;
       const previousDisplay = folderDialog.folder?.path;
       setFolderDialog(null);
       onFolderMutation();
@@ -644,6 +667,18 @@ export function PageTree({
           <Button type="button" variant="ghost" size="icon-xs" aria-label="New folder" title="New folder" disabled={navigationLocked} onClick={() => beginFolderCreate()}>
             <FolderPlus />
           </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="ghost" size="icon-xs" aria-label="Page tree options" title="Page tree options">
+                <MoreHorizontal />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-48">
+              <DropdownMenuCheckboxItem checked={showEmptyFolders} onCheckedChange={(checked) => setShowEmptyFolders(checked === true)}>
+                Show empty folders
+              </DropdownMenuCheckboxItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
 
@@ -716,7 +751,7 @@ export function PageTree({
               ))}
             </div>
           )
-        ) : tree.notes.length === 0 && tree.htmlDocuments.length === 0 && tree.folders.size === 0 ? (
+        ) : visibleTreeRows.length === 0 ? (
           error !== null || folderError !== null ? null : (
             <div className="px-2 py-8 text-center">
               <FileText className="mx-auto mb-2 size-4 text-muted-foreground" />

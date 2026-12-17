@@ -3,7 +3,9 @@ import {
   Activity,
   ArrowLeft,
   ArrowLeftRight,
+  BookOpen,
   Bookmark,
+  Bot,
   CalendarCheck,
   CircleHelp,
   Compass,
@@ -29,6 +31,7 @@ import {
   Plus,
   RefreshCw,
   Save,
+  ShieldCheck,
   Sparkles,
   Settings,
   Sun,
@@ -104,7 +107,7 @@ export interface PaletteCommandDeps {
   onOpenGettingStarted: () => void;
   onOpenSearchFilters: () => void;
   onOpenSearchLibrary: () => void;
-  onOpenSettingsSection: (section: 'backup') => void;
+  onOpenSettingsSection: (section: 'backup' | 'agents') => void;
   onSwitchVault: () => void;
   canManageNote: boolean;
   onRenameNote: () => void;
@@ -217,9 +220,17 @@ export function buildPaletteCommands(deps: PaletteCommandDeps): PaletteCommand[]
       run: () => deps.onView('today'),
     },
     {
+      id: 'view-journal',
+      title: 'Journal',
+      keywords: 'daily logs archive history past days',
+      category: 'Navigation',
+      icon: <BookOpen />,
+      run: () => deps.onView('journal'),
+    },
+    {
       id: 'view-notes',
       title: 'All notes',
-      keywords: 'workspace pages home',
+      keywords: 'workspace pages home notes',
       category: 'Navigation',
       icon: <FileText />,
       run: () => deps.onView('notes'),
@@ -273,6 +284,14 @@ export function buildPaletteCommands(deps: PaletteCommandDeps): PaletteCommand[]
       run: () => deps.onView('databases'),
     },
     {
+      id: 'view-qa',
+      title: 'QA',
+      keywords: 'test cases bugs testing quality assurance',
+      category: 'Navigation',
+      icon: <ShieldCheck />,
+      run: () => deps.onView('qa'),
+    },
+    {
       id: 'view-templates',
       title: 'Templates',
       keywords: 'reusable note database structures apply template create from',
@@ -303,6 +322,14 @@ export function buildPaletteCommands(deps: PaletteCommandDeps): PaletteCommand[]
       category: 'Navigation',
       icon: <ArrowLeftRight />,
       run: () => deps.onOpenSettingsSection('backup'),
+    },
+    {
+      id: 'agent-access',
+      title: 'Agent access (MCP)',
+      keywords: 'mcp agent ai claude codex cursor antigravity connect config',
+      category: 'Navigation',
+      icon: <Bot />,
+      run: () => deps.onOpenSettingsSection('agents'),
     },
     {
       id: 'switch-vault',
@@ -442,7 +469,7 @@ interface CommandPaletteProps {
   onOpenGettingStarted: () => void;
   onOpenSearchFilters: () => void;
   onOpenSearchLibrary: () => void;
-  onOpenSettingsSection: (section: 'backup') => void;
+  onOpenSettingsSection: (section: 'backup' | 'agents') => void;
   onSwitchVault: () => void;
   canManageNote: boolean;
   onRenameNote: () => void;

@@ -93,13 +93,19 @@ async function serveFile(res: ServerResponse, filePath: string, headOnly: boolea
     ? 'public, max-age=31536000, immutable'
     : 'no-store';
 
-  res.writeHead(200, {
+  const headers: Record<string, string | number> = {
     'Content-Type': contentType,
     'Content-Length': bytes.length,
     'Cache-Control': cacheControl,
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
-  });
+  };
+  if (contentType.startsWith('text/html')) {
+    headers['Content-Security-Policy'] =
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'";
+  }
+
+  res.writeHead(200, headers);
   res.end(headOnly ? undefined : bytes);
 }
 

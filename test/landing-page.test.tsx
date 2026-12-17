@@ -1,4 +1,5 @@
 import { createServer, type Server } from 'node:http';
+import { readFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +13,9 @@ import { createLocalApiMiddleware, type LocalApiMiddleware } from '../src/ui-ser
 
 describe('LandingPage online/offline CTA safety', () => {
   it('does not link to /app when rendered without a local Nodus server', () => {
+    const packageVersion = JSON.parse(
+      readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+    ).version as string;
     const html = renderToStaticMarkup(
       createElement(TooltipProvider, null, createElement(LandingPage)),
     );
@@ -26,7 +30,7 @@ describe('LandingPage online/offline CTA safety', () => {
     expect(html).toContain('Download desktop app');
     expect(html).toContain('Run via CLI');
     expect(html).toContain('npx @apiz23/nodus ./my-vault --create');
-    expect(html).toContain('v0.1.2');
+    expect(html).toContain(`v${packageVersion}`);
   });
 });
 

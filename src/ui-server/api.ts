@@ -3268,7 +3268,9 @@ function checkOrigin(req: IncomingMessage): void {
  */
 function checkHost(req: IncomingMessage): void {
   const host = req.headers.host;
-  if (host === undefined) return;
+  if (typeof host !== 'string' || host.trim() === '') {
+    throw new ApiError(403, 'FORBIDDEN', 'Missing Host header.');
+  }
   let hostname: string;
   try {
     hostname = new URL(`http://${host}`).hostname;

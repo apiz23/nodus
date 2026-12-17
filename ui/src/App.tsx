@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Menu } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable';
@@ -27,6 +27,7 @@ import {
   reduceFolderNavigation,
   type FolderNavigationCommand,
 } from './breadcrumbNavigation';
+import { foldersWithOpenableDocuments } from './folderPaths';
 import { RecentNotesDialog } from './RecentNotesDialog';
 import { ShortcutReferenceDialog } from './ShortcutReferenceDialog';
 import { DatabasesView } from './DatabasesView';
@@ -43,6 +44,8 @@ import { extractProjectNames } from './projects';
 
 const DocumentPreview = lazy(() => import('./editor/DocumentPreview').then((module) => ({ default: module.DocumentPreview })));
 const TodayView = lazy(() => import('./TodayView').then((module) => ({ default: module.TodayView })));
+const JournalView = lazy(() => import('./JournalView').then((module) => ({ default: module.JournalView })));
+const QaView = lazy(() => import('./QaView').then((module) => ({ default: module.QaView })));
 const ProjectHubView = lazy(() => import('./ProjectHubView').then((module) => ({ default: module.ProjectHubView })));
 const TemplatesView = lazy(() => import('./TemplatesView').then((module) => ({ default: module.TemplatesView })));
 const DiscoveryView = lazy(() => import('./DiscoveryView').then((module) => ({ default: module.DiscoveryView })));
@@ -130,6 +133,10 @@ export default function App() {
   const [pendingTreeRefreshes, setPendingTreeRefreshes] = useState(0);
   const [notesLoading, setNotesLoading] = useState(true);
   const [notesError, setNotesError] = useState<string | null>(null);
+  const foldersWithDocuments = useMemo(
+    () => foldersWithOpenableDocuments(folders, [...notes, ...htmlDocuments]),
+    [folders, notes, htmlDocuments],
+  );
 
   const [databases, setDatabases] = useState<UiDatabase[]>([]);
   const [databasesLoading, setDatabasesLoading] = useState(true);
@@ -191,7 +198,7 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [focusMode, setFocusMode] = useState(false);
   const [openSearchPanel, setOpenSearchPanel] = useState<'filters' | 'library' | null>(null);
-  const [settingsFocusSection, setSettingsFocusSection] = useState<'backup' | null>(null);
+  const [settingsFocusSection, setSettingsFocusSection] = useState<'backup' | 'agents' | null>(null);
   const [automationsRequest, setAutomationsRequest] = useState(0);
   const [desktop, setDesktop] = useState(() => window.matchMedia?.('(min-width: 768px)').matches ?? true);
   const previousDesktopRef = useRef(desktop);
@@ -633,8 +640,8 @@ export default function App() {
     }
   }
 
-  /** Palette navigation into a Settings section (backup/import/export live there). */
-  function openSettingsSection(section: 'backup'): void {
+  /** Palette navigation into a Settings section (backup/import/export and agent access live there). */
+  function openSettingsSection(section: 'backup' | 'agents'): void {
     setSettingsFocusSection(section);
     setView('settings');
   }
@@ -2186,6 +2193,47 @@ export default function App() {
           </ErrorBoundary>
         ) : null}
 
+        {view === 'journal' ? (
+          <ErrorBoundary variant="panel" resetKey="journal">
+            <Suspense fallback={<div className="p-6 text-sm text-muted-foreground" role="status">Loading journal…</div>}>
+              <JournalView
+                notes={notes}
+                onOpenNote={(id) => { setWorkspaceDocument(null); void openNoteById(id); }}
+                onGoToday={() => setView('today')}
+                sidebarCollapsed={sidebarCollapsed}
+                onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        ) : null}
+
+        {view === 'qa' ? (
+          <ErrorBoundary variant="panel" resetKey="qa">
+            <Suspense fallback={<div className="p-6 text-sm text-muted-foreground" role="status">Loading QA…</div>}>
+              <QaView
+                key={status?.vault.path ?? 'vault-loading'}
+                vaultKey={status?.vault.path ?? ''}
+                databases={databases}
+                onOpenDatabase={(id) => {
+                  setSelectedDatabaseId(id);
+                  setView('databases');
+                }}
+                onOpenNote={(id) => { setWorkspaceDocument(null); void openNoteById(id); }}
+                onVaultUpdated={async () => {
+                  await Promise.all([refreshNotes(true), refreshDatabases(), refreshStatus()]);
+                  setBacklinksRevision((value) => value + 1);
+                }}
+                onNoteCreated={(note) => {
+                  setNotes((current) => [...current.filter((item) => item.id !== note.id), note]);
+                  setSearchRevision((value) => value + 1);
+                }}
+                sidebarCollapsed={sidebarCollapsed}
+                onToggleSidebar={() => setSidebarCollapsed((value) => !value)}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        ) : null}
+
         {view === 'projects' && activeProject !== null ? (
           <ErrorBoundary variant="panel" resetKey={`project:${activeProject}`}>
             <Suspense fallback={<div className="p-6 text-sm text-muted-foreground" role="status">Loading project…</div>}>
@@ -2526,7 +2574,7 @@ export default function App() {
         onOpenRecent={() => setRecentNotesOpen(true)}
         onOpenShortcuts={() => setShortcutsOpen(true)}
         databases={databases}
-        folders={folders}
+        folders={foldersWithDocuments}
         recentNotes={resolvedRecentNotes.slice(0, 5)}
         theme={theme}
         onToggleTheme={toggleTheme}

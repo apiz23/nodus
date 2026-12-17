@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { CheckCircle2, Circle, FolderInput, ListFilter, ListTodo, Plus, RefreshCw, X } from 'lucide-react';
+import { CheckCircle2, Circle, ListFilter, ListTodo, PanelLeft, Plus, RefreshCw, X } from 'lucide-react';
 import type { UiNoteSummary, UiTask, UiTasksResponse } from '../../src/ui-server/dto';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -121,7 +121,7 @@ export function TasksView({ vaultIdentity, revision, notes = [], onVaultUpdated,
       if (targetId === null) {
         await api.createNote({
           title: todayDate,
-          folder: 'Daily',
+          folder: 'notes/daily',
           body: appendTaskLineToBody('', trimmed, newTaskDue),
         });
       } else {
@@ -147,7 +147,7 @@ export function TasksView({ vaultIdentity, revision, notes = [], onVaultUpdated,
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label="Tasks">
       <header className="flex min-h-12 flex-wrap items-center gap-2 border-b px-4 py-2">
-        {sidebarCollapsed ? <Button variant="ghost" size="icon-sm" aria-label="Expand sidebar" onClick={onToggleSidebar}><FolderInput /></Button> : null}
+        {sidebarCollapsed ? <Button variant="ghost" size="icon-sm" aria-label="Expand sidebar" onClick={onToggleSidebar}><PanelLeft /></Button> : null}
         <ListTodo className="size-4 text-muted-foreground" aria-hidden="true" />
         <h1 className="flex-1 text-sm font-medium">Tasks</h1>
         {data ? <span className="text-xs text-muted-foreground">{data.counts.open} open · {data.counts.completed} completed</span> : null}

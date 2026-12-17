@@ -35,7 +35,11 @@ export function resolveInsideRoot(root: string, relativePath: string): string {
  */
 export async function assertInsideRoot(realRoot: string, target: string, relativePath: string): Promise<void> {
   const prefix = realRoot.endsWith(sep) ? realRoot : `${realRoot}${sep}`;
-  if (!target.startsWith(prefix)) {
+  const lexicallyInside =
+    process.platform === 'win32'
+      ? target.toLowerCase().startsWith(prefix.toLowerCase())
+      : target.startsWith(prefix);
+  if (!lexicallyInside) {
     throw new StorageError('UNSAFE_PATH', `Path "${relativePath}" escapes the vault root`, {
       path: relativePath,
     });

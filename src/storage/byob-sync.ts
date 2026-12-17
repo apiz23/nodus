@@ -3,9 +3,10 @@ import { chmod, mkdir, readdir, readFile, realpath, stat, unlink } from 'node:fs
 import { join, relative } from 'node:path';
 import { projectNoteProperties } from '../database/note-properties.js';
 import type { DatabaseDefinition } from '../database/schema.js';
-import { readPageIcon } from '../ui-server/page-icon.js';
+import { readPageIcon } from '../domain/page-icon.js';
 import { writeFileAtomic } from './fs/atomic.js';
 import { LocalFsProvider } from './fs/local-provider.js';
+import { withVaultRootLock } from './fs/root-lock.js';
 import { assertInsideRoot, assertNotSymlink, resolveInsideRoot } from './fs/safe-path.js';
 import { FileSystemVault } from './fs/vault.js';
 import { StorageError } from './errors.js';
@@ -388,19 +389,28 @@ export async function readByobSyncState(vaultRoot: string): Promise<ByobSyncStat
     throw error;
   }
 
+  let parsed: Record<string, unknown>;
   try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (parsed?.format !== STATE_FORMAT || parsed?.version !== CONFIG_VERSION || typeof parsed.files !== 'object' || parsed.files === null) {
-      return { lastSyncAt: null, files: {}, binaries: {} };
-    }
-    return {
-      lastSyncAt: typeof parsed.lastSyncAt === 'string' ? parsed.lastSyncAt : null,
-      files: parsed.files as Record<string, ByobSyncFileState>,
-      binaries: parseBinaryState(parsed.binaries),
-    };
+    parsed = JSON.parse(raw) as Record<string, unknown>;
   } catch {
-    return { lastSyncAt: null, files: {}, binaries: {} };
+    throw new StorageError(
+      'INVALID_CONTENT',
+      'BYOB sync state file (.nodus/byob-sync-state.json) is corrupted. Refusing to reset state automatically to prevent resurrecting deleted files.',
+      { path: '.nodus/byob-sync-state.json' },
+    );
   }
+  if (parsed?.format !== STATE_FORMAT || parsed?.version !== CONFIG_VERSION || typeof parsed.files !== 'object' || parsed.files === null) {
+    throw new StorageError(
+      'INVALID_CONTENT',
+      'BYOB sync state file (.nodus/byob-sync-state.json) has an unrecognized format or version.',
+      { path: '.nodus/byob-sync-state.json' },
+    );
+  }
+  return {
+    lastSyncAt: typeof parsed.lastSyncAt === 'string' ? parsed.lastSyncAt : null,
+    files: parsed.files as Record<string, ByobSyncFileState>,
+    binaries: parseBinaryState(parsed.binaries),
+  };
 }
 
 function parseBinaryState(value: unknown): Record<string, ByobSyncFileState> {
@@ -633,14 +643,14 @@ export async function syncByobVault(
       pushed.push(path);
     } else if (action === 'pull') {
       const content = await provider.readFile(path);
-      const written = await local.writeFile(path, content, localHash ?? undefined);
+      const written = await withVaultRootLock(vaultRoot, () => local.writeFile(path, content, localHash ?? undefined));
       nextFilesState[path] = { localHash: written.contentHash, remoteHash: remoteHash! };
       pulled.push(path);
     } else if (action === 'delete-remote') {
       await provider.deleteFile(path);
       deletedRemote.push(path);
     } else if (action === 'delete-local') {
-      await local.deleteFile(path);
+      await withVaultRootLock(vaultRoot, () => local.deleteFile(path));
       deletedLocal.push(path);
     } else if (action === 'conflict') {
       conflicts.push({ path, localHash, remoteHash });
@@ -715,8 +725,10 @@ export async function syncByobVault(
     } else if (action === 'pull') {
       const bytes = await provider.downloadAttachment(relPath);
       const target = await validateBinaryTarget(vaultRoot, relPath);
-      await mkdir(join(target, '..'), { recursive: true });
-      await writeFileAtomic(target, bytes);
+      await withVaultRootLock(vaultRoot, async () => {
+        await mkdir(join(target, '..'), { recursive: true });
+        await writeFileAtomic(target, bytes);
+      });
       nextManifest[relPath] = remoteHash!;
       nextBinaries[relPath] = { localHash: remoteHash!, remoteHash: remoteHash! };
       pulled.push(relPath);
@@ -725,12 +737,14 @@ export async function syncByobVault(
       delete nextManifest[relPath];
       deletedRemote.push(relPath);
     } else if (action === 'delete-local') {
-      try {
-        const target = await validateBinaryTarget(vaultRoot, relPath);
-        await unlink(target);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      }
+      await withVaultRootLock(vaultRoot, async () => {
+        try {
+          const target = await validateBinaryTarget(vaultRoot, relPath);
+          await unlink(target);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        }
+      });
       delete nextManifest[relPath];
       deletedLocal.push(relPath);
     } else if (action === 'conflict') {
@@ -744,7 +758,7 @@ export async function syncByobVault(
   const nextManifestJson = JSON.stringify(nextManifest, null, 2);
   const currentManifestJson = manifestMeta ? JSON.stringify(remoteManifest, null, 2) : null;
   if (nextManifestJson !== currentManifestJson && (Object.keys(nextManifest).length > 0 || manifestMeta !== undefined)) {
-    await provider.writeFile(ATTACHMENTS_MANIFEST_PATH, `${nextManifestJson}\n`);
+    await provider.writeFile(ATTACHMENTS_MANIFEST_PATH, `${nextManifestJson}\n`, manifestMeta?.contentHash);
   }
 
   const syncedAt = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -1205,12 +1219,12 @@ export async function syncByobItem(
       }
     } else {
       const content = await provider.readFile(path);
-      const meta = await local.writeFile(path, content);
+      const meta = await withVaultRootLock(vaultRoot, () => local.writeFile(path, content));
       contentHash = meta.contentHash;
     }
     state.files[path] = { localHash: contentHash, remoteHash: contentHash };
     state.lastSyncAt = syncedAt;
-    await writeByobSyncState(vaultRoot, state);
+    await withVaultRootLock(vaultRoot, () => writeByobSyncState(vaultRoot, state));
   } else {
     if (!isSyncableBinaryPath(path)) {
       throw new StorageError('UNSAFE_PATH', `"${path}" is not a syncable binary path.`);
@@ -1226,19 +1240,21 @@ export async function syncByobItem(
         ? parseAttachmentsManifest(await provider.readFile(ATTACHMENTS_MANIFEST_PATH))
         : {};
       manifest[path] = contentHash;
-      await provider.writeFile(ATTACHMENTS_MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`);
+      await provider.writeFile(ATTACHMENTS_MANIFEST_PATH, `${JSON.stringify(manifest, null, 2)}\n`, manifestMeta?.contentHash);
     } else {
       const bytes = await provider.downloadAttachment(path);
       contentHash = createHash('sha256').update(bytes).digest('hex');
-      await mkdir(join(absolute, '..'), { recursive: true });
-      await writeFileAtomic(absolute, bytes);
+      await withVaultRootLock(vaultRoot, async () => {
+        await mkdir(join(absolute, '..'), { recursive: true });
+        await writeFileAtomic(absolute, bytes);
+      });
     }
     state.binaries = {
       ...(state.binaries ?? {}),
       [path]: { localHash: contentHash, remoteHash: contentHash },
     };
     state.lastSyncAt = syncedAt;
-    await writeByobSyncState(vaultRoot, state);
+    await withVaultRootLock(vaultRoot, () => writeByobSyncState(vaultRoot, state));
   }
 
   return {

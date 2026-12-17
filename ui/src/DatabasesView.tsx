@@ -108,6 +108,7 @@ import { ColumnResizeHandle } from './database/ColumnResizeHandle';
 import { FormulaEditor } from './database/FormulaEditor';
 import { analyzeFormulaDraft, inferFormulaTypes } from './database/formula-editor-model';
 import { DatabaseAutomations } from './DatabaseAutomations';
+import { DATABASE_PRESETS, applyDatabasePreset, type DatabasePresetId } from './databasePresets';
 
 const NotePeekSheet = lazy(() =>
   import('./NotePeekSheet').then((module) => ({ default: module.NotePeekSheet })),
@@ -587,6 +588,18 @@ export function DatabasesView({
   const [candidateId, setCandidateId] = useState<string | null>(null);
   const [candidatePropertyId, setCandidatePropertyId] = useState<string | null>(null);
   const [confirmedAdd, setConfirmedAdd] = useState(false);
+  const [newRowOpen, setNewRowOpen] = useState(false);
+  const [newRowTitle, setNewRowTitle] = useState('');
+  const [newRowValues, setNewRowValues] = useState<Record<string, unknown>>({});
+  const [newRowError, setNewRowError] = useState<string | null>(null);
+  const [creatingRow, setCreatingRow] = useState(false);
+  const [addPropertyOpen, setAddPropertyOpen] = useState(false);
+  const [newPropertyName, setNewPropertyName] = useState('');
+  const [newPropertyType, setNewPropertyType] = useState<PropertyType>('text');
+  const [newPropertyOptions, setNewPropertyOptions] = useState('');
+  const [addPropertyError, setAddPropertyError] = useState<string | null>(null);
+  const [addingProperty, setAddingProperty] = useState(false);
+  const [schemaPreset, setSchemaPreset] = useState<DatabasePresetId | null>(null);
   const [schemaDraft, setSchemaDraft] = useState<DatabaseDefinition | null>(null);
   const [schemaCreating, setSchemaCreating] = useState(false);
   const [schemaSaving, setSchemaSaving] = useState(false);
@@ -648,6 +661,13 @@ export function DatabasesView({
   useLayoutEffect(() => {
     mutationGeneration.current += 1;
     schemaGeneration.current += 1;
+    setNewRowOpen(false);
+    setNewRowTitle('');
+    setNewRowValues({});
+    setNewRowError(null);
+    setAddPropertyOpen(false);
+    setAddPropertyError(null);
+    setSchemaPreset(null);
     setSchemaDraft(null);
     schemaTriggerRef.current = null;
     setSchemaCreating(false);
@@ -983,6 +1003,7 @@ export function DatabasesView({
   function openSchemaEditor(create: boolean): void {
     schemaTriggerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setSchemaCreating(create);
+    setSchemaPreset(create ? 'blank' : null);
     setSchemaDraft(create
       ? { id: crypto.randomUUID(), name: '', properties: [] }
       : selected === null ? null : {
@@ -998,6 +1019,170 @@ export function DatabasesView({
     setSchemaNotice(null);
     setSchemaStale(false);
     setNewPropertyIds(new Set());
+  }
+
+  function chooseSchemaPreset(presetId: DatabasePresetId): void {
+    if (schemaDraft === null || schemaSaving) return;
+    const preset = applyDatabasePreset(presetId);
+    setSchemaDraft({ ...schemaDraft, name: preset.name, properties: preset.properties });
+    setSchemaPreset(presetId);
+    setNewPropertyIds(new Set(preset.properties.map((property) => property.id)));
+    setSchemaError(null);
+    setSchemaRelationWarning(null);
+  }
+
+  function newRowEmptyValue(property: Property): unknown {
+    switch (property.type) {
+      case 'checkbox': return false;
+      case 'multi-select': return [];
+      case 'relation': return property.relation?.cardinality === 'one' ? null : [];
+      default: return '';
+    }
+  }
+
+  function openNewRow(): void {
+    if (selected === null || schemaSaving) return;
+    const values: Record<string, unknown> = {};
+    for (const property of selected.properties) {
+      if (isDerivedProperty(property)) continue;
+      values[property.id] = newRowEmptyValue(property);
+    }
+    setNewRowTitle('');
+    setNewRowValues(values);
+    setNewRowError(null);
+    setNewRowOpen(true);
+  }
+
+  function newRowValueIsMeaningful(property: Property, value: unknown): boolean {
+    if (property.type === 'checkbox') return value === true;
+    if (property.type === 'multi-select') return Array.isArray(value) && value.length > 0;
+    if (property.type === 'relation') {
+      if (property.relation?.cardinality === 'one') return value !== null && value !== undefined && value !== '';
+      return Array.isArray(value) && value.length > 0;
+    }
+    if (property.type === 'number') return typeof value === 'string' && value.trim() !== '';
+    return typeof value === 'string' && value.trim() !== '';
+  }
+
+  async function submitNewRow(event?: { preventDefault?: () => void }): Promise<void> {
+    event?.preventDefault?.();
+    if (selected === null || creatingRow) return;
+    const title = newRowTitle.trim();
+    if (title === '') {
+      setNewRowError('Enter a title for the new row.');
+      return;
+    }
+    setCreatingRow(true);
+    setNewRowError(null);
+    let createdNote: { id: string; title: string; contentHash: string } | null = null;
+    try {
+      const { note } = await api.createNote({ title });
+      createdNote = note;
+      let hash = note.contentHash;
+      let attached = false;
+      for (const property of selected.properties) {
+        if (isDerivedProperty(property)) continue;
+        const raw = newRowValues[property.id];
+        if (!newRowValueIsMeaningful(property, raw)) continue;
+        const value = toApiValue(property, raw);
+        const updated = await api.setNoteProperty(note.id, {
+          databaseId: selected.id,
+          propertyId: property.id,
+          value,
+          baseHash: hash,
+          confirmCreate: true,
+        });
+        hash = updated.contentHash;
+        attached = true;
+      }
+      if (!attached) await api.addDatabaseNote(selected.id, note.id, hash);
+      setNewRowOpen(false);
+      setActionNotice(`Created “${title}”.`);
+      setReloadVersion((value) => value + 1);
+      onNoteCreated?.(note);
+      await Promise.resolve(onVaultUpdated?.()).catch(() => undefined);
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : 'Could not create the new row.';
+      setNewRowError(createdNote === null
+        ? message
+        : `The note “${createdNote.title}” was created, but saving its properties failed: ${message}`);
+      if (createdNote !== null) {
+        setReloadVersion((value) => value + 1);
+        await Promise.resolve(onVaultUpdated?.()).catch(() => undefined);
+      }
+    } finally {
+      setCreatingRow(false);
+    }
+  }
+
+  function openAddProperty(): void {
+    setNewPropertyName('');
+    setNewPropertyType('text');
+    setNewPropertyOptions('');
+    setAddPropertyError(null);
+    setAddPropertyOpen(true);
+  }
+
+  async function submitAddProperty(event?: { preventDefault?: () => void }): Promise<void> {
+    event?.preventDefault?.();
+    if (selected === null || addingProperty) return;
+    const name = newPropertyName.trim();
+    if (name === '') {
+      setAddPropertyError('Enter a property name.');
+      return;
+    }
+    if (selected.properties.some((property) => property.name.trim().toLowerCase() === name.toLowerCase())) {
+      setAddPropertyError('A property with that name already exists.');
+      return;
+    }
+    const needsOptions = newPropertyType === 'select' || newPropertyType === 'multi-select';
+    const optionNames = needsOptions
+      ? newPropertyOptions.split(',').map((option) => option.trim()).filter((option) => option !== '')
+      : [];
+    if (needsOptions && optionNames.length === 0) {
+      setAddPropertyError('Add at least one option separated by commas.');
+      return;
+    }
+    if (new Set(optionNames.map((option) => option.toLowerCase())).size !== optionNames.length) {
+      setAddPropertyError('Option names must be unique.');
+      return;
+    }
+    setAddingProperty(true);
+    setAddPropertyError(null);
+    try {
+      const id = crypto.randomUUID();
+      const newProperty: Property = {
+        id,
+        name,
+        type: newPropertyType,
+        ...(needsOptions ? { options: optionNames.map((optionName) => ({ id: crypto.randomUUID(), name: optionName })) } : {}),
+      };
+      const existingProperties: Property[] = selected.properties.map((property) => ({
+        id: property.id,
+        name: property.name,
+        type: property.type,
+        ...(property.options === undefined ? {} : { options: property.options.map((option) => ({ ...option })) }),
+        ...(property.relation === undefined ? {} : { relation: { ...property.relation } }),
+        ...(property.rollup === undefined ? {} : { rollup: { ...property.rollup } }),
+        ...(property.formula === undefined ? {} : { formula: { expression: property.formula.expression } }),
+      }));
+      const definition: DatabaseDefinition = {
+        id: selected.id,
+        name: selected.name,
+        properties: [...existingProperties, newProperty],
+      };
+      const result = await api.replaceDatabase(selected.id, definition, selected.contentHash);
+      onDatabaseSaved(result.database, false, false);
+      setAddPropertyOpen(false);
+      setActionNotice(`Added property “${name}”.`);
+      setReloadVersion((value) => value + 1);
+      await Promise.resolve(onVaultUpdated?.()).catch(() => undefined);
+    } catch (cause) {
+      setAddPropertyError(cause instanceof Error ? cause.message : 'Could not add the property.');
+      if (cause instanceof ApiError && cause.code === 'STALE_WRITE') onRetry();
+    } finally {
+      setAddingProperty(false);
+    }
   }
 
   function updateSchemaProperty(index: number, update: Partial<Property>): void {
@@ -1499,7 +1684,7 @@ export function DatabasesView({
               <Badge variant="outline" className="text-[10px]">Local Markdown data</Badge>
             </div>
             <p className="mt-1 max-w-[68ch] text-xs leading-relaxed text-muted-foreground">
-              Properties stay in each note’s <code>nodus_data</code> frontmatter. Schema-valid values appear below.
+              Each row is a note. Create rows, edit properties, and switch views from the tabs above.
             </p>
           </div>
         </div>
@@ -1525,7 +1710,7 @@ export function DatabasesView({
                 A database is a structured view of notes. Each row is a note; properties describe details such as status, date, or category. Table, List, Kanban, and Calendar views help you browse the same notes in different ways.
               </p>
               <p className="mt-2 max-w-[52ch] text-xs leading-relaxed text-muted-foreground">
-                Create a database and choose its properties, then use <span className="font-medium text-foreground">Add note</span> to make the first row or add an existing note.
+                Click <span className="font-medium text-foreground">New database</span> and pick a template such as Tasks &amp; Bugs, Test Cases, or Bugs. You can edit every property later.
               </p>
               <Button type="button" size="sm" className="mt-4" onClick={() => openSchemaEditor(true)} disabled={schemaSaving}>
                 <Plus data-icon="inline-start" /> New database
@@ -1564,6 +1749,9 @@ export function DatabasesView({
                   <div className="flex shrink-0 flex-wrap items-center gap-2">
                     <DatabaseOpenModeControl value={openMode} onChange={setOpenMode} />
                     <DatabaseAutomations key={`${vaultKey}:${selected.id}`} database={selected} openSignal={openAutomationsRequest} />
+                    <Button type="button" size="sm" variant="outline" onClick={openAddProperty} disabled={schemaSaving || saving || rowsLoading}>
+                      <Plus data-icon="inline-start" /> Add property
+                    </Button>
                     <Button type="button" size="sm" variant="outline" onClick={() => openSchemaEditor(false)} disabled={schemaSaving}>
                       Edit schema
                     </Button>
@@ -1573,18 +1761,27 @@ export function DatabasesView({
                     <Button
                       type="button"
                       size="sm"
+                      variant="outline"
                       aria-expanded={addOpen}
                       aria-controls="database-add-note"
-                      title={notes.length === 0 ? 'Create a note first' : undefined}
+                      title={notes.length === 0 ? 'Create a new row first' : undefined}
                       onClick={() => { setAddOpen((open) => !open); setActionError(null); }}
                       disabled={notes.length === 0 || viewsLoading}
                     >
-                      <Plus data-icon="inline-start" /> Add note
+                      Add existing note
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={openNewRow}
+                      disabled={saving || creatingRow || schemaSaving}
+                    >
+                      <Plus data-icon="inline-start" /> New row
                     </Button>
                   </div>
                 </header>
 
-                <SavedViewControls key={`${vaultKey}:${selected.id}`} database={selected} vaultKey={vaultKey} configuration={viewConfiguration} onApply={applySavedView} onReady={() => setViewsLoading(false)} busy={saving || schemaSaving || newDatedEntry !== null} hasNoteDraft={editing !== null || candidateId !== null} saving={viewSaving} setSaving={setViewSaving} />
+                <SavedViewControls key={`${vaultKey}:${selected.id}`} database={selected} vaultKey={vaultKey} configuration={viewConfiguration} onApply={applySavedView} onReady={() => setViewsLoading(false)} busy={saving || creatingRow || addingProperty || schemaSaving || newDatedEntry !== null} hasNoteDraft={editing !== null || candidateId !== null} saving={viewSaving} setSaving={setViewSaving} />
                 {viewConfiguration.type === 'kanban' || viewConfiguration.type === 'calendar' ? <div className="my-3 flex flex-wrap items-center gap-2 text-xs">
                   <span>{viewConfiguration.type === 'kanban' ? 'Group by Select property' : 'Start date property'}</span>
                   <Select
@@ -2124,21 +2321,26 @@ export function DatabasesView({
 
                 {activeViewType === 'table' && viewIssues.length === 0 && rowsError === null && currentRowData !== null && displayRows.length === 0 ? (
                   <div className="mx-1 my-4 flex min-h-28 flex-col items-center justify-center rounded-md border border-dashed px-4 py-5 text-center">
-                    <h3 className="text-sm font-medium">{currentRowData.rows.length > 0 ? 'No rows match these filters' : notes.length === 0 ? 'No notes in this vault yet' : 'No notes in this database yet'}</h3>
+                    <h3 className="text-sm font-medium">{currentRowData.rows.length > 0 ? 'No rows match these filters' : 'No rows in this database yet'}</h3>
                     <p className="mt-1 max-w-[46ch] text-xs leading-relaxed text-muted-foreground">
                       {currentRowData.rows.length > 0
                         ? 'Adjust or remove a filter to show matching rows.'
-                        : notes.length === 0
-                          ? 'Create a Markdown note first, then add it to this database.'
-                          : 'Add a note to create its first explicit structured-data row.'}
+                        : 'Create the first row as a new Markdown note, or add an existing note from this vault.'}
                     </p>
                     {currentRowData.rows.length > 0 ? (
                       <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => setFilters([])}>Clear filters</Button>
-                    ) : notes.length > 0 ? (
-                      <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => { setAddOpen(true); setActionError(null); }}>
-                        <Plus data-icon="inline-start" /> Add note
-                      </Button>
-                    ) : null}
+                    ) : (
+                      <div className="mt-3 flex flex-wrap justify-center gap-2">
+                        <Button type="button" size="sm" onClick={openNewRow} disabled={creatingRow || schemaSaving}>
+                          <Plus data-icon="inline-start" /> New row
+                        </Button>
+                        {notes.length > 0 ? (
+                          <Button type="button" variant="outline" size="sm" onClick={() => { setAddOpen(true); setActionError(null); }}>
+                            Add existing note
+                          </Button>
+                        ) : null}
+                      </div>
+                    )}
                   </div>
                 ) : null}
 
@@ -2151,6 +2353,112 @@ export function DatabasesView({
                   {newDatedEntry?.noteId ? <Button variant="link" onClick={() => onOpenNote(newDatedEntry.noteId!)}>Open created note</Button> : null}
                   <DialogFooter><Button variant="outline" disabled={saving} onClick={() => setNewDatedEntry(null)}>Close</Button><Button disabled={saving || stale || !newDatedEntry?.date} onClick={() => void createDatedNote()}>{saving ? 'Creating…' : newDatedEntry?.noteId ? 'Retry date assignment' : newDatedEntry?.creationId ? 'Retry note creation' : 'Create note and add date'}</Button></DialogFooter>
                 </DialogContent></Dialog>
+
+                <Dialog open={newRowOpen} onOpenChange={(open) => { if (!open && !creatingRow) setNewRowOpen(false); }}>
+                  <DialogContent showCloseButton={!creatingRow} className="sm:max-w-lg">
+                    <form onSubmit={(event) => { event.preventDefault(); void submitNewRow(event); }} className="flex flex-col gap-4">
+                      <DialogHeader>
+                        <DialogTitle>New row in {selected.name}</DialogTitle>
+                        <DialogDescription>Creates a Markdown note and adds it as a row. Only filled-in properties are saved; empty ones stay blank.</DialogDescription>
+                      </DialogHeader>
+                      <div className="flex max-h-[55vh] flex-col gap-3 overflow-y-auto pr-1">
+                        <div className="flex flex-col gap-1 text-xs font-medium">
+                          <label htmlFor="database-new-row-title">Title</label>
+                          <Input
+                            id="database-new-row-title"
+                            autoFocus
+                            value={newRowTitle}
+                            disabled={creatingRow}
+                            placeholder="Row title"
+                            onChange={(event) => setNewRowTitle(event.currentTarget.value)}
+                          />
+                        </div>
+                        {selected.properties.filter((property) => !isDerivedProperty(property)).map((property) => (
+                          <div key={property.id} className="flex flex-col gap-1 text-xs font-medium">
+                            <span>{property.name}</span>
+                            <PropertyControl
+                              property={property}
+                              value={newRowValues[property.id]}
+                              label={`${property.name} for new row`}
+                              onChange={(value) => setNewRowValues((previous) => ({ ...previous, [property.id]: value }))}
+                              relationOptions={currentRowData?.relationCandidates?.[property.relation?.databaseId ?? '']}
+                              targetDatabaseName={databases.find((database) => database.id === property.relation?.databaseId)?.name}
+                              targetAvailable={databases.some((database) => database.id === property.relation?.databaseId)}
+                              databaseId={selected.id}
+                            />
+                          </div>
+                        ))}
+                        {selected.properties.length === 0 ? <p className="text-xs text-muted-foreground">This database has no properties yet. The new note will be added as a row.</p> : null}
+                        {newRowError !== null ? <p role="alert" className="text-xs text-destructive">{newRowError}</p> : null}
+                      </div>
+                      <DialogFooter>
+                        <Button type="button" variant="outline" disabled={creatingRow} onClick={() => setNewRowOpen(false)}>Cancel</Button>
+                        <Button type="submit" disabled={creatingRow || newRowTitle.trim() === ''}>
+                          {creatingRow ? 'Creating…' : 'Create row'}
+                        </Button>
+                      </DialogFooter>
+                    </form>
+                  </DialogContent>
+                </Dialog>
+
+                <Dialog open={addPropertyOpen} onOpenChange={(open) => { if (!open && !addingProperty) setAddPropertyOpen(false); }}>
+                  <DialogContent showCloseButton={!addingProperty}>
+                    <form onSubmit={(event) => { event.preventDefault(); void submitAddProperty(event); }} className="flex flex-col gap-4">
+                      <DialogHeader>
+                        <DialogTitle>Add property to {selected.name}</DialogTitle>
+                        <DialogDescription>New properties apply immediately. Use Edit schema for relations, rollups, and formulas.</DialogDescription>
+                      </DialogHeader>
+                      <div className="flex flex-col gap-3">
+                        <div className="flex flex-col gap-1 text-xs font-medium">
+                          <label htmlFor="database-new-property-name">Name</label>
+                          <Input
+                            id="database-new-property-name"
+                            autoFocus
+                            value={newPropertyName}
+                            disabled={addingProperty}
+                            placeholder="e.g. Status, Owner, Due date"
+                            onChange={(event) => setNewPropertyName(event.currentTarget.value)}
+                          />
+                        </div>
+                        <div className="flex flex-col gap-1 text-xs font-medium">
+                          <label htmlFor="database-new-property-type">Type</label>
+                          <Select value={newPropertyType} disabled={addingProperty} onValueChange={(value) => setNewPropertyType(value as PropertyType)}>
+                            <SelectTrigger id="database-new-property-type" className="w-full" aria-label="New property type">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="text">Text</SelectItem>
+                              <SelectItem value="number">Number</SelectItem>
+                              <SelectItem value="checkbox">Checkbox</SelectItem>
+                              <SelectItem value="date">Date</SelectItem>
+                              <SelectItem value="select">Select</SelectItem>
+                              <SelectItem value="multi-select">Multi-select</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        {newPropertyType === 'select' || newPropertyType === 'multi-select' ? (
+                          <div className="flex flex-col gap-1 text-xs font-medium">
+                            <label htmlFor="database-new-property-options">Options <span className="font-normal text-muted-foreground">(comma separated)</span></label>
+                            <Input
+                              id="database-new-property-options"
+                              value={newPropertyOptions}
+                              disabled={addingProperty}
+                              placeholder="Option 1, Option 2, Option 3"
+                              onChange={(event) => setNewPropertyOptions(event.currentTarget.value)}
+                            />
+                          </div>
+                        ) : null}
+                        {addPropertyError !== null ? <p role="alert" className="text-xs text-destructive">{addPropertyError}</p> : null}
+                      </div>
+                      <DialogFooter>
+                        <Button type="button" variant="outline" disabled={addingProperty} onClick={() => setAddPropertyOpen(false)}>Cancel</Button>
+                        <Button type="submit" disabled={addingProperty || newPropertyName.trim() === ''}>
+                          {addingProperty ? 'Adding…' : 'Add property'}
+                        </Button>
+                      </DialogFooter>
+                    </form>
+                  </DialogContent>
+                </Dialog>
               </article>
             </div>
           )}
@@ -2166,6 +2474,32 @@ export function DatabasesView({
 
                 <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
                   <div className="flex flex-col gap-4">
+                    {schemaCreating ? (
+                      <section className="rounded-md border bg-muted/20 p-3" aria-label="Database templates">
+                        <div className="text-xs font-medium">Start from a template</div>
+                        <p className="mt-0.5 text-[11px] text-muted-foreground">One click fills the database name and properties. You can still edit them before creating.</p>
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {DATABASE_PRESETS.map((preset) => (
+                            <Button
+                              key={preset.id}
+                              type="button"
+                              size="xs"
+                              variant={schemaPreset === preset.id ? 'secondary' : 'outline'}
+                              aria-pressed={schemaPreset === preset.id}
+                              disabled={schemaSaving}
+                              onClick={() => chooseSchemaPreset(preset.id)}
+                            >
+                              {preset.name}
+                            </Button>
+                          ))}
+                        </div>
+                        {schemaPreset !== null ? (
+                          <p className="mt-2 text-[11px] text-muted-foreground">
+                            {DATABASE_PRESETS.find((preset) => preset.id === schemaPreset)?.description}
+                          </p>
+                        ) : null}
+                      </section>
+                    ) : null}
                     <label className="flex max-w-xl flex-col gap-1 text-xs font-medium">
                       Database name
                       <Input

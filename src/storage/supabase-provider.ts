@@ -215,6 +215,33 @@ function normalizePrefix(prefix?: string): string {
   return normalizeRelativePath(trimmed);
 }
 
+const SUPABASE_LIST_PAGE_SIZE = 1_000;
+const SUPABASE_MAX_LIST_PAGES = 100;
+
+function isPrivateOrLinkLocalIp(hostname: string): boolean {
+  const bare = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (bare === '::1' || bare === '0:0:0:0:0:0:0:1' || bare.startsWith('fe80:') || bare.startsWith('fc') || bare.startsWith('fd')) {
+    return true;
+  }
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(bare);
+  if (!ipv4) return false;
+  const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168)
+  );
+}
+
+function escapePostgrestFilterValue(value: string): string {
+  if (!/[,()"\\*]/.test(value)) return value;
+  const escaped = value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  return `"${escaped}"`;
+}
+
 export function normalizeSupabaseUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim().replace(/\/+$/, '');
   let parsed: URL;
@@ -227,6 +254,9 @@ export function normalizeSupabaseUrl(rawUrl: string): string {
   const isLocalHttp = parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost');
   if (!isHttps && !isLocalHttp) {
     throw new StorageError('INVALID_INPUT', 'Supabase URL must use HTTPS (except localhost / 127.0.0.1 for local development).');
+  }
+  if (isHttps && isPrivateOrLinkLocalIp(parsed.hostname)) {
+    throw new StorageError('INVALID_INPUT', 'Supabase HTTPS URL must not target a private, loopback, or link-local IP address.');
   }
   return trimmed;
 }
@@ -313,7 +343,7 @@ export class SupabaseStorageProvider implements VaultStorageProvider {
     if (!response.ok) {
       const detail = await response.text().catch(() => '');
       throw new StorageError(
-        response.status === 401 || response.status === 403 ? 'STORAGE_FAILURE' : 'STORAGE_FAILURE',
+        'STORAGE_FAILURE',
         `Supabase request failed (${response.status}): ${detail || response.statusText}`,
         contextPath === undefined ? {} : { path: contextPath },
       );
@@ -394,20 +424,54 @@ export class SupabaseStorageProvider implements VaultStorageProvider {
 
   async listFiles(prefix?: string): Promise<FileMeta[]> {
     const normalizedPrefix = normalizePrefix(prefix);
-    const query = new URLSearchParams({
-      select: 'path,content_hash,size,updated_at',
-      workspace_id: `eq.${this.workspaceId}`,
-      order: 'path.asc',
-    });
-    if (normalizedPrefix !== '') {
-      query.set('or', `(path.eq.${normalizedPrefix},path.like.${normalizedPrefix}/*)`);
+    const allRows: SupabaseFileRow[] = [];
+    const seenPaths = new Set<string>();
+
+    for (let page = 0; page < SUPABASE_MAX_LIST_PAGES; page += 1) {
+      const offset = page * SUPABASE_LIST_PAGE_SIZE;
+      const query = new URLSearchParams({
+        select: 'path,content_hash,size,updated_at',
+        workspace_id: `eq.${this.workspaceId}`,
+        order: 'path.asc',
+        limit: String(SUPABASE_LIST_PAGE_SIZE),
+        offset: String(offset),
+      });
+      if (normalizedPrefix !== '') {
+        const eqVal = escapePostgrestFilterValue(normalizedPrefix);
+        const likeVal = escapePostgrestFilterValue(`${normalizedPrefix}/*`);
+        query.set('or', `(path.eq.${eqVal},path.like.${likeVal})`);
+      }
+
+      const rows = await this.requestJson<SupabaseFileRow[]>(this.restUrl(query), {
+        method: 'GET',
+        headers: this.headers(),
+      });
+
+      let addedThisPage = 0;
+      for (const row of rows) {
+        if (!seenPaths.has(row.path)) {
+          seenPaths.add(row.path);
+          allRows.push(row);
+          addedThisPage += 1;
+        }
+      }
+
+      if (rows.length < SUPABASE_LIST_PAGE_SIZE) {
+        return allRows.map(rowToFileMeta);
+      }
+
+      if (addedThisPage === 0) {
+        throw new StorageError(
+          'STORAGE_FAILURE',
+          'Supabase file listing did not advance across pages; refusing partial list to prevent data loss.',
+        );
+      }
     }
 
-    const rows = await this.requestJson<SupabaseFileRow[]>(this.restUrl(query), {
-      method: 'GET',
-      headers: this.headers(),
-    });
-    return rows.map(rowToFileMeta);
+    throw new StorageError(
+      'STORAGE_FAILURE',
+      `Supabase file listing exceeded maximum pagination limit (${SUPABASE_LIST_PAGE_SIZE * SUPABASE_MAX_LIST_PAGES} files).`,
+    );
   }
 
   async exists(path: string): Promise<boolean> {

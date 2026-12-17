@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import {
   AlertCircle,
+  Bot,
   CheckCircle2,
   Cloud,
   CloudOff,
@@ -18,6 +19,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ErrorBoundary } from './ErrorBoundary';
+import { AgentAccessSection } from './AgentAccessSection';
 import { ByobSyncSection } from './ByobSyncSection';
 import { SidebarToggle } from './SidebarToggle';
 import { WorkspaceCustomizationSettings } from './WorkspaceCustomizationSettings';
@@ -53,7 +55,7 @@ interface SettingsViewProps {
   onUndoWorkspacePreset: () => void;
   onResetWorkspace: () => void;
   /** Section the shell asked the palette to reveal (e.g. "backup"); null when idle. */
-  focusSection?: 'backup' | null;
+  focusSection?: 'backup' | 'agents' | null;
   onFocusSectionConsumed?: () => void;
 }
 
@@ -109,8 +111,8 @@ export function SettingsView({
   // after the vault status has loaded), then report back so the shell can
   // clear the request and later visits do not re-scroll.
   useEffect(() => {
-    if (focusSection !== 'backup') return;
-    const element = document.getElementById('settings-backup');
+    if (focusSection === null) return;
+    const element = document.getElementById(focusSection === 'backup' ? 'settings-backup' : 'settings-agents');
     if (element === null) return;
     element.scrollIntoView({ block: 'start' });
     element.focus({ preventScroll: true });
@@ -193,7 +195,7 @@ export function SettingsView({
                             onOpenVault();
                           }
                         }}
-                        placeholder="C:\path\to\your\vault"
+                        placeholder="/path/to/your/vault"
                         spellCheck={false}
                         className="h-8 font-mono text-[11px]"
                       />
@@ -289,7 +291,7 @@ export function SettingsView({
                       <div className="text-xs font-semibold">{status?.sync?.label ?? 'Not connected'}</div>
                       <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">
                         {status?.sync?.detail ??
-                          'Experimental sync exists but is not connected to a relay or wired into this UI. This workspace is local only.'}
+                          'This workspace is local only. Configure BYOB Supabase sync below to back up or sync notes across devices.'}
                       </p>
                     </div>
                   </div>
@@ -323,6 +325,12 @@ export function SettingsView({
                     <span>Transport</span>
                     <span>Localhost only</span>
                   </div>
+                </Section>
+              </div>
+
+              <div className="lg:col-span-2" id="settings-agents" tabIndex={-1} aria-label="AI agents" data-focus-section="agents">
+                <Section title="AI agents" icon={<Bot className="size-3.5" />}>
+                  <AgentAccessSection vaultPath={status?.vault.path} />
                 </Section>
               </div>
 

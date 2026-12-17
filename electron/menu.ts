@@ -5,7 +5,10 @@ const { app, Menu, shell } = electron;
 export interface AppMenuHandlers {
   onNewWindow: () => void;
   getFocusedWindow: () => BrowserWindow | null;
+  onQuickCapture?: () => void;
 }
+
+export const QUICK_CAPTURE_ACCELERATOR = 'CmdOrCtrl+Shift+K';
 
 export function installApplicationMenu(handlers: AppMenuHandlers): void {
   const isMac = process.platform === 'darwin';
@@ -37,6 +40,15 @@ export function installApplicationMenu(handlers: AppMenuHandlers): void {
           accelerator: 'CmdOrCtrl+Shift+N',
           click: () => handlers.onNewWindow(),
         },
+        ...(handlers.onQuickCapture
+          ? [
+              {
+                label: 'Quick Capture…',
+                accelerator: QUICK_CAPTURE_ACCELERATOR,
+                click: () => handlers.onQuickCapture?.(),
+              } as MenuItemConstructorOptions,
+            ]
+          : []),
         { type: 'separator' },
         isMac ? { role: 'close' } : { role: 'quit' },
       ],

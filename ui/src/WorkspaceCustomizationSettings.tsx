@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowDown, ArrowUp, LayoutDashboard, RotateCcw, Save, Sidebar as SidebarIcon } from 'lucide-react';
+import { LayoutDashboard, RotateCcw, Save, Sidebar as SidebarIcon } from 'lucide-react';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import type { WorkspacePreferences, WorkspacePresetId, WorkspacePresetUndo } from './workspacePreferences';
-import { SIDEBAR_SECTIONS, WORKSPACE_PRESETS } from './workspacePreferences';
+import { WORKSPACE_PRESETS } from './workspacePreferences';
 
 interface Props {
   preferences: WorkspacePreferences;
@@ -19,10 +19,6 @@ interface Props {
   onUndoPreset: () => void;
   onReset: () => void;
 }
-
-const sectionLabels: Record<(typeof SIDEBAR_SECTIONS)[number], string> = {
-  tasks: 'Tasks', discovery: 'Discovery', graph: 'Local graph', insights: 'Knowledge health', organization: 'Smart organization', databases: 'Databases', templates: 'Templates',
-};
 
 export function WorkspaceCustomizationSettings({ preferences, ready, issue, undo, onChange, onApplyPreset, onUndoPreset, onReset }: Props) {
   const [selectedPreset, setSelectedPreset] = useState<WorkspacePresetId>('writing');
@@ -38,21 +34,6 @@ export function WorkspaceCustomizationSettings({ preferences, ready, issue, undo
 
   function patch(update: (current: WorkspacePreferences) => WorkspacePreferences) {
     onChange(update(preferences));
-  }
-
-  function setSidebarSectionVisible(id: (typeof SIDEBAR_SECTIONS)[number], visible: boolean) {
-    patch((current) => ({ ...current, sidebar: { ...current.sidebar, hidden: visible
-      ? current.sidebar.hidden.filter((section) => section !== id)
-      : [...new Set([...current.sidebar.hidden, id])] } }));
-  }
-
-  function moveSection(id: (typeof SIDEBAR_SECTIONS)[number], amount: -1 | 1) {
-    const order = [...preferences.sidebar.order];
-    const index = order.indexOf(id);
-    const nextIndex = index + amount;
-    if (index < 0 || nextIndex < 0 || nextIndex >= order.length) return;
-    [order[index], order[nextIndex]] = [order[nextIndex]!, order[index]!];
-    patch((current) => ({ ...current, sidebar: { ...current.sidebar, order } }));
   }
 
   return (
@@ -80,7 +61,7 @@ export function WorkspaceCustomizationSettings({ preferences, ready, issue, undo
       <div className="mt-5 grid gap-x-8 lg:grid-cols-2">
         <div className="min-w-0">
           <div className="flex items-center gap-2"><SidebarIcon className="size-4 text-muted-foreground" /><h3 className="text-xs font-semibold">Sidebar</h3></div>
-          <p className="mt-1 text-[11px] text-muted-foreground">Search, All Notes, and Settings stay available. Optional sections can be restored here.</p>
+          <p className="mt-1 text-[11px] text-muted-foreground">Today, Journal, Notes, Tasks, Databases, QA, and Settings stay available in the sidebar. Width and compact mode are saved for this vault.</p>
           <div className="mt-3 flex flex-col gap-3">
             <div className="flex items-center justify-between gap-3">
               <label htmlFor="sidebar-width" className="text-xs">Sidebar width</label>
@@ -90,15 +71,6 @@ export function WorkspaceCustomizationSettings({ preferences, ready, issue, undo
               </Select>
             </div>
             <label className="flex items-start gap-2 text-xs"><Checkbox checked={preferences.sidebar.collapsed} disabled={disabled} onCheckedChange={(checked) => patch((current) => ({ ...current, sidebar: { ...current.sidebar, collapsed: checked === true } }))} /><span><span className="font-medium">Use compact sidebar</span><span className="mt-0.5 block text-[11px] text-muted-foreground">Keep navigation accessible in a narrow icon rail.</span></span></label>
-          </div>
-
-          <div className="mt-4 flex flex-col gap-1.5" aria-label="Sidebar sections">
-            {preferences.sidebar.order.map((id, index) => <div key={id} className="flex min-h-9 items-center gap-2 rounded-md px-1">
-              <Checkbox id={`sidebar-section-${id}`} checked={!preferences.sidebar.hidden.includes(id)} disabled={disabled} onCheckedChange={(checked) => setSidebarSectionVisible(id, checked === true)} />
-              <label htmlFor={`sidebar-section-${id}`} className="min-w-0 flex-1 cursor-pointer text-xs">{sectionLabels[id]}</label>
-              <Button variant="ghost" size="icon-sm" aria-label={`Move ${sectionLabels[id]} up`} title={`Move ${sectionLabels[id]} up`} disabled={disabled || index === 0} onClick={() => moveSection(id, -1)}><ArrowUp /></Button>
-              <Button variant="ghost" size="icon-sm" aria-label={`Move ${sectionLabels[id]} down`} title={`Move ${sectionLabels[id]} down`} disabled={disabled || index === preferences.sidebar.order.length - 1} onClick={() => moveSection(id, 1)}><ArrowDown /></Button>
-            </div>)}
           </div>
         </div>
 

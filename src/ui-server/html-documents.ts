@@ -8,7 +8,8 @@ export const HTML_DOCUMENT_MAX_BYTES = 5 * 1024 * 1024;
 const MAX_DEPTH = 32;
 const MAX_ENTRIES = 20_000;
 const HTML_EXTENSIONS = new Set(['.html', '.htm']);
-const MANAGED_DIRECTORIES = new Set(['attachments']);
+/** Directories that hold managed or tooling files, never standalone documents. */
+const SKIPPED_DIRECTORIES = new Set(['attachments', 'node_modules']);
 
 export interface HtmlDocumentSummary {
   id: string;
@@ -56,7 +57,7 @@ export async function listHtmlDocuments(root: string): Promise<HtmlDocumentSumma
 
       if (dirent.isSymbolicLink()) continue;
       if (dirent.isDirectory()) {
-        if (depth + 1 > MAX_DEPTH || MANAGED_DIRECTORIES.has(dirent.name)) continue;
+        if (depth + 1 > MAX_DEPTH || SKIPPED_DIRECTORIES.has(dirent.name.toLowerCase())) continue;
         await walk(childAbsolute, childRelative, depth + 1);
         continue;
       }

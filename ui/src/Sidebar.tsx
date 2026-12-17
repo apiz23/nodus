@@ -1,29 +1,25 @@
 import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import {
-  Activity,
+  BookOpen,
   CalendarCheck,
   Check,
-  Sparkles,
   ChevronDown,
   CircleHelp,
   Cloud,
   CloudUpload,
   Database,
-  Compass,
   FileCode2,
   FileText,
-  FolderKanban,
   FolderOpen,
   FolderSearch,
   GitBranch,
   HardDrive,
   ListTodo,
   Moon,
-  Network,
   RefreshCw,
   Search,
   Settings,
-  CopyPlus,
+  ShieldCheck,
   Sun,
   Trash2,
   X,
@@ -180,15 +176,12 @@ interface SidebarProps {
 const paletteShortcut = shortcutLabel(shortcutById('command-palette').binding, detectPlatform());
 
 const navItems = [
-  { id: 'today' as const, label: 'Today', icon: CalendarCheck },
-  { id: 'notes' as const, label: 'All notes', icon: FileText },
-  { id: 'tasks' as const, label: 'Tasks', icon: ListTodo },
-  { id: 'discovery' as const, label: 'Discovery', icon: Compass },
-  { id: 'graph' as const, label: 'Local graph', icon: Network },
-  { id: 'insights' as const, label: 'Knowledge health', icon: Activity },
-  { id: 'organization' as const, label: 'Smart organization', icon: Sparkles },
-  { id: 'databases' as const, label: 'Databases', icon: Database },
-  { id: 'templates' as const, label: 'Templates', icon: CopyPlus },
+  { id: 'today' as const, label: 'Today', icon: CalendarCheck, hint: "Today's daily log and active focus" },
+  { id: 'journal' as const, label: 'Journal', icon: BookOpen, hint: 'Browse your daily log archive' },
+  { id: 'notes' as const, label: 'Notes', icon: FileText, hint: 'All pages, folders, and search' },
+  { id: 'tasks' as const, label: 'Tasks', icon: ListTodo, hint: 'Checkbox tasks across your notes' },
+  { id: 'databases' as const, label: 'Databases', icon: Database, hint: 'Tables, boards, and structured views' },
+  { id: 'qa' as const, label: 'QA', icon: ShieldCheck, hint: 'Test cases, bugs, and QA workspace' },
 ];
 
 export function Sidebar({
@@ -614,7 +607,7 @@ export function Sidebar({
               type="search"
               aria-label="Search notes"
               value={query}
-              placeholder="Search pages · tag: folder: before:"
+              placeholder="Search pages…"
               autoComplete="off"
               className="h-7 rounded-md border-transparent bg-transparent pr-11 pl-7 text-[12.5px] hover:bg-sidebar-accent focus-visible:bg-sidebar-accent md:text-[13px] dark:bg-transparent"
               onChange={(event) => {
@@ -672,30 +665,12 @@ export function Sidebar({
             compact && 'md:items-center',
           )}
         >
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className={cn('h-7 w-full shrink-0 justify-start gap-1.5 px-2 text-[13px] font-normal text-muted-foreground hover:text-foreground', compact && 'md:justify-center md:px-0')}
-          onClick={() => onView('templates')}
-          disabled={navigationLocked}
-          aria-label="Create from template"
-        >
-          <CopyPlus data-icon={compact ? undefined : 'inline-start'} className="size-4" />
-          {compact ? null : 'From template'}
-        </Button>
-
         <nav className={cn('flex w-full flex-col gap-0.5', compact && 'md:items-center')} aria-label="Primary">
-          {(() => {
-            const renderNavButton = (
-              key: string,
-              label: string,
-              Icon: typeof FileText,
-              selected: boolean,
-              onClick: () => void,
-            ) => (
+          {navItems.map((item) => {
+            const selected = view === item.id;
+            return (
               <Button
-                key={key}
+                key={item.id}
                 type="button"
                 variant="ghost"
                 size="sm"
@@ -705,59 +680,22 @@ export function Sidebar({
                   selected && 'bg-success/12 font-medium text-foreground hover:bg-success/15',
                 )}
                 aria-current={selected ? 'page' : undefined}
-                aria-label={compact ? label : undefined}
-                title={compact || key.startsWith('project:') ? label : undefined}
+                aria-label={compact ? item.label : undefined}
+                title={`${item.label} — ${item.hint}`}
                 disabled={navigationLocked}
                 onClick={() => {
-                  onClick();
+                  onView(item.id);
                   onClose();
                 }}
               >
-                <Icon
+                <item.icon
                   data-icon={compact ? undefined : 'inline-start'}
                   className={cn('size-4 shrink-0', selected ? 'text-success' : 'text-muted-foreground')}
                 />
-                {compact ? null : <span className="truncate">{label}</span>}
+                {compact ? null : <span className="truncate">{item.label}</span>}
               </Button>
             );
-
-            const todayItem = navItems[0]!;
-            const otherItems = [
-              navItems[1]!,
-              ...sidebarSectionOrder
-                .filter((id) => !hiddenSidebarSections.includes(id))
-                .map((id) => navItems.find((item) => item.id === id))
-                .filter((item): item is typeof navItems[number] => item !== undefined),
-            ];
-            return (
-              <>
-                {renderNavButton(todayItem.id, todayItem.label, todayItem.icon, view === todayItem.id, () => onView(todayItem.id))}
-
-                {discoveredProjects.length > 0 ? (
-                  <div className={cn('my-1 flex w-full flex-col gap-0.5', compact && 'md:items-center')} role="group" aria-label="Projects">
-                    {compact ? null : (
-                      <div className="px-2 py-0.5 text-[10.5px] font-semibold uppercase tracking-wider text-muted-foreground">
-                        Projects
-                      </div>
-                    )}
-                    {discoveredProjects.map((projectName) =>
-                      renderNavButton(
-                        `project:${projectName}`,
-                        projectName,
-                        FolderKanban,
-                        view === 'projects' && selectedProject === projectName,
-                        () => onOpenProject?.(projectName),
-                      ),
-                    )}
-                  </div>
-                ) : null}
-
-                {otherItems.map((item) =>
-                  renderNavButton(item.id, item.label, item.icon, view === item.id, () => onView(item.id)),
-                )}
-              </>
-            );
-          })()}
+          })}
         </nav>
 
         {compact ? null : (
@@ -837,8 +775,8 @@ export function Sidebar({
         </div>
 
         <div className={cn('flex w-full items-center justify-end gap-2 border-t border-sidebar-border px-1 pt-2', compact && 'md:justify-center')}>
-          <Button type="button" variant="ghost" size={compact ? 'icon' : 'sm'} className={cn('mr-auto text-muted-foreground', compact && 'md:mr-0 md:size-9')} onClick={onOpenGuide} aria-label="Getting started" title={compact ? 'Getting started' : undefined}>
-            <CircleHelp className="size-4" />{compact ? null : 'Getting started'}
+          <Button type="button" variant="ghost" size="icon-sm" className="mr-auto text-muted-foreground" onClick={onOpenGuide} aria-label="Getting started" title="Getting started guide">
+            <CircleHelp className="size-4" />
           </Button>
           <Tooltip>
             <TooltipTrigger asChild>

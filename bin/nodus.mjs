@@ -32,11 +32,20 @@ async function runMcpSubcommand(argv) {
 }
 
 function openInBrowser(url) {
+  let safeUrl;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+    safeUrl = parsed.toString();
+  } catch {
+    return;
+  }
+  if (/[&|<>^"`\r\n]/.test(safeUrl)) return;
   const command = process.platform === 'darwin'
-    ? { bin: 'open', args: [url] }
+    ? { bin: 'open', args: [safeUrl] }
     : process.platform === 'win32'
-      ? { bin: 'cmd', args: ['/c', 'start', '', url] }
-      : { bin: 'xdg-open', args: [url] };
+      ? { bin: 'cmd', args: ['/c', 'start', '', safeUrl] }
+      : { bin: 'xdg-open', args: [safeUrl] };
   try {
     const child = spawn(command.bin, command.args, { detached: true, stdio: 'ignore' });
     child.unref();

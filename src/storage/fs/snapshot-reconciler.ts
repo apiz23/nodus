@@ -192,5 +192,5 @@ function isHiddenOrInternalPath(filename: string): boolean {
 }
 
 function isHiddenOrInternalParts(parts: string[]): boolean {
-  return parts.some((part) => part.startsWith('.') || part === 'node_modules');
+  return parts.some((part) => part.startsWith('.') || part.toLowerCase() === 'node_modules');
 }

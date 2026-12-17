@@ -14,7 +14,6 @@ import {
   X,
 } from 'lucide-react';
 import type { UiDatabase, UiDatabaseRow, UiNote, UiNoteSummary } from '../../src/ui-server/dto';
-import type { WeeklyDigestResult } from '../../src/storage/weekly-digest';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -27,7 +26,6 @@ import { createQuickTask, findTasksDatabase, findWorkspaceWorkDatabase } from '.
 import { SidebarToggle } from './SidebarToggle';
 import { localToday } from './task-view';
 import type { SaveState } from './types';
-import { WeeklyDigestDialog } from './WeeklyDigestDialog';
 
 const CodeMirrorEditor = lazy(() => import('./editor/CodeMirrorEditor').then((module) => ({ default: module.CodeMirrorEditor })));
 
@@ -159,11 +157,6 @@ export function TodayView({
 
   const [seedingStarter, setSeedingStarter] = useState(false);
   const [starterError, setStarterError] = useState<string | null>(null);
-
-  const [digestOpen, setDigestOpen] = useState(false);
-  const [digestData, setDigestData] = useState<WeeklyDigestResult | null>(null);
-  const [digestLoading, setDigestLoading] = useState(false);
-  const [digestError, setDigestError] = useState<string | null>(null);
 
   useEffect(() => {
     const onQuickCapture = () => {
@@ -347,24 +340,6 @@ export function TodayView({
     }
   }
 
-  async function loadWeeklyDigest() {
-    setDigestOpen(true);
-    if (typeof api.weeklyDigest !== 'function') {
-      setDigestError('Weekly digest API is unavailable.');
-      return;
-    }
-    setDigestLoading(true);
-    setDigestError(null);
-    try {
-      const result = await api.weeklyDigest({ date: today });
-      setDigestData(result);
-    } catch (error) {
-      setDigestError(messageOf(error));
-    } finally {
-      setDigestLoading(false);
-    }
-  }
-
   async function handleSeedStarter() {
     if (seedingStarter || typeof api.seedStarter !== 'function') return;
     setSeedingStarter(true);
@@ -405,22 +380,6 @@ export function TodayView({
             <FilePlus2 data-icon="inline-start" />
             New Note
           </Button>
-          <Button type="button" variant="outline" size="sm" onClick={() => void loadWeeklyDigest()}>
-            <Sparkles data-icon="inline-start" />
-            Weekly Digest
-          </Button>
-          {tasksDb !== null ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={seedingStarter}
-              onClick={() => void handleSeedStarter()}
-            >
-              {seedingStarter ? <Loader2 data-icon="inline-start" className="animate-spin" /> : <Sparkles data-icon="inline-start" />}
-              {seedingStarter ? 'Loading templates…' : 'Load Starter Templates'}
-            </Button>
-          ) : null}
         </div>
       </header>
 
@@ -443,7 +402,7 @@ export function TodayView({
                 {dailyNote?.title ?? `Daily Note · ${today}`}
               </div>
               <div className="truncate font-mono text-[11px] text-muted-foreground">
-                {dailyNote?.path ?? `daily/${today}.md`}
+                {dailyNote?.path ?? `notes/daily/${today}.md`}
               </div>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
@@ -718,17 +677,6 @@ export function TodayView({
           </ScrollArea>
         </aside>
       </div>
-
-      <WeeklyDigestDialog
-        open={digestOpen}
-        onOpenChange={setDigestOpen}
-        digest={digestData}
-        loading={digestLoading}
-        error={digestError}
-        onRetry={() => void loadWeeklyDigest()}
-        onOpenNote={onOpenNote}
-        onVaultUpdated={onVaultUpdated}
-      />
     </section>
   );
 }

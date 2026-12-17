@@ -1,9 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import { CopyPlus, FilePlus2, LoaderCircle, Save, Trash2 } from 'lucide-react';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { projectManagementTemplates } from '../../src/database/project-templates';
 import { api } from './api';
@@ -27,6 +38,7 @@ export function TemplatesView({ vaultPath, databases, onApplied, sidebarCollapse
   const [catalogReady, setCatalogReady] = useState(false);
   const [saving, setSaving] = useState(false);
   const [capturing, setCapturing] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const lifetime = useRef<AbortController | null>(null);
   const catalogOperation = useRef<'capture' | 'save' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -185,14 +197,15 @@ export function TemplatesView({ vaultPath, databases, onApplied, sidebarCollapse
   };
   const remove = async () => {
     if (!active || catalogOperation.current !== null) return;
+    setConfirmDeleteOpen(false);
     selectTemplate(null);
     await save(draft.current.filter((item) => item.id !== active.id));
   };
 
-  return <main className="mx-auto flex h-full w-full max-w-6xl flex-col gap-5 overflow-auto px-6 py-7">
+  return <section aria-label="Templates" className="mx-auto flex h-full w-full max-w-6xl flex-col gap-5 overflow-auto px-6 py-7">
     <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-5">
       <div><p className="text-xs font-medium uppercase tracking-[0.16em] text-muted-foreground">Reusable structures</p><h1 className="mt-1 text-2xl font-semibold tracking-tight">Templates</h1><p className="mt-1 max-w-xl text-sm text-muted-foreground">Create notes and databases from saved structures. Every apply action creates a new item after preview.</p></div>
-      <div className="flex flex-wrap items-center gap-3"><SidebarToggle collapsed={sidebarCollapsed} onToggle={onToggleSidebar} /><Button variant="outline" disabled={loading || saving} onClick={addNote}><FilePlus2 />Note template</Button><label className="flex items-center gap-2 text-xs text-muted-foreground"><Checkbox checked={includeStarterRows} onCheckedChange={(checked) => setIncludeStarterRows(checked === true)} />Include current rows</label><select aria-label="Create database template" disabled={!catalogReady || loading || saving || capturing} className="h-9 max-w-56 rounded-md border border-input bg-background px-3 text-sm disabled:opacity-50" value="" onChange={(event) => { if (event.target.value) void addDatabase(event.target.value); }}><option value="">From database…</option>{databases.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></div>
+      <div className="flex flex-wrap items-center gap-3"><SidebarToggle collapsed={sidebarCollapsed} onToggle={onToggleSidebar} /><Button variant="outline" disabled={loading || saving} onClick={addNote}><FilePlus2 />Note template</Button><label className="flex items-center gap-2 text-xs text-muted-foreground"><Checkbox checked={includeStarterRows} onCheckedChange={(checked) => setIncludeStarterRows(checked === true)} />Include current rows</label><Select value="" disabled={!catalogReady || loading || saving || capturing} onValueChange={(value) => { if (value) void addDatabase(value); }}><SelectTrigger aria-label="Create database template" className="h-9 max-w-56"><SelectValue placeholder="From database…" /></SelectTrigger><SelectContent>{databases.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent></Select></div>
     </header>
     <section aria-labelledby="project-template-heading" className="rounded-md border p-4 text-sm">
       <h2 id="project-template-heading" className="font-semibold">Project management</h2>
@@ -211,7 +224,7 @@ export function TemplatesView({ vaultPath, databases, onApplied, sidebarCollapse
       <nav aria-label="Template list" className="flex flex-col gap-1 border-r border-border pr-3">{templates.map((item) => <button key={item.id} onClick={() => selectTemplate(item.id)} className={`rounded-md px-3 py-2 text-left ${selected === item.id ? 'bg-accent text-accent-foreground' : 'hover:bg-muted'}`}><span className="block truncate text-sm font-medium">{item.name}</span><Badge variant="secondary" className="mt-1">{item.type === 'note' ? 'Note' : 'Database'}</Badge></button>)}</nav>
       <section className="min-w-0 rounded-lg border border-border bg-card p-5">
         {!active ? <p className="text-sm text-muted-foreground">Choose a template to edit, preview, or apply.</p> : <>
-          <div className="flex flex-wrap items-center justify-between gap-3"><div><Badge variant="outline">{active.type === 'note' ? 'Note template' : 'Database template'}</Badge><p className="mt-2 text-sm text-muted-foreground">{active.type === 'note' ? 'Markdown body, title, tags, aliases, and frontmatter.' : `${active.database.properties.length} properties · ${active.views.length} views · ${active.starterRows.length} starter rows`}</p></div><div className="flex gap-2"><Button variant="outline" aria-label="Save template library" disabled={saving || capturing} onClick={() => void save(draft.current)}><Save />Save</Button><Button variant="ghost" aria-label="Delete template" disabled={saving || capturing} onClick={() => void remove()}><Trash2 /></Button></div></div>
+          <div className="flex flex-wrap items-center justify-between gap-3"><div><Badge variant="outline">{active.type === 'note' ? 'Note template' : 'Database template'}</Badge><p className="mt-2 text-sm text-muted-foreground">{active.type === 'note' ? 'Markdown body, title, tags, aliases, and frontmatter.' : `${active.database.properties.length} properties · ${active.views.length} views · ${active.starterRows.length} starter rows`}</p></div><div className="flex gap-2"><Button variant="outline" aria-label="Save template library" disabled={saving || capturing} onClick={() => void save(draft.current)}><Save />Save</Button><Button variant="ghost" aria-label="Delete template" disabled={saving || capturing} onClick={() => setConfirmDeleteOpen(true)}><Trash2 /></Button></div></div>
           <fieldset disabled={saving}>
           <label className="mt-4 grid max-w-lg gap-1 text-sm">Template name<Input value={active.name} onChange={(event) => rename(event.target.value)} /></label>
           {active.type === 'note' ? <div className="mt-5 grid gap-3"><label className="grid gap-1 text-sm">New note title<Input value={active.title} onChange={(event) => update({ title: event.target.value })} /></label><label className="grid gap-1 text-sm">Markdown body<Textarea className="min-h-48 font-mono text-sm" value={active.body} onChange={(event) => update({ body: event.target.value })} /></label><label className="grid gap-1 text-sm">Tags<Input value={tagsText} onChange={(event) => { setTagsText(event.target.value); invalidatePreview(); }} placeholder="Comma-separated" /></label><label className="grid gap-1 text-sm">Aliases<Input value={aliasesText} onChange={(event) => { setAliasesText(event.target.value); invalidatePreview(); }} placeholder="Comma-separated" /></label><label className="grid gap-1 text-sm">Icon<Input value={iconText} maxLength={8} onChange={(event) => { setIconText(event.target.value); invalidatePreview(); }} placeholder="Optional emoji" /></label><label className="grid gap-1 text-sm">Custom frontmatter (JSON)<Textarea className="min-h-20 font-mono text-xs" value={frontmatterText} onChange={(event) => { setFrontmatterText(event.target.value); invalidatePreview(); }} /></label><label className="grid gap-1 text-sm">Variable definitions (JSON)<Textarea className="min-h-20 font-mono text-xs" value={variableDefinitions} onChange={(event) => { setVariableDefinitions(event.target.value); invalidatePreview(); }} /></label><p className="text-xs text-muted-foreground">Variables use <code>{'{{name}}'}</code> syntax. Define text, date, or number variables above.</p><label className="grid gap-1 text-sm">Variable values (JSON)<Textarea className="min-h-16 font-mono text-xs" value={variableText} onChange={(event) => { setVariableText(event.target.value); invalidatePreview(); }} /></label></div> : <div className="mt-5 rounded-md bg-muted/40 p-4 text-sm"><p className="font-medium">{active.database.name}</p><p className="mt-1 text-muted-foreground">Schema, saved views, and starter rows are captured from the source database.</p></div>}
@@ -221,5 +234,21 @@ export function TemplatesView({ vaultPath, databases, onApplied, sidebarCollapse
         </>}
       </section>
     </div>}
-  </main>;
+    <AlertDialog open={confirmDeleteOpen} onOpenChange={setConfirmDeleteOpen}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Delete template?</AlertDialogTitle>
+          <AlertDialogDescription>
+            This permanently removes {active ? `"${active.name}"` : 'this template'} from the vault template catalog.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" onClick={() => void remove()}>
+            Delete template
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  </section>;
 }

@@ -121,7 +121,7 @@ describe('Project-First architecture', () => {
     expect(extractProjectNames(vaultNotes)).toEqual(['Nodus MVP', 'Work & Internship Log']);
   });
 
-  it('renders Projects below Today and above All notes in Sidebar and highlights the active project', () => {
+  it('keeps the primary sidebar focused on core destinations while projects stay in the command palette', () => {
     const html = renderToStaticMarkup(
       createElement(
         TooltipProvider,
@@ -173,14 +173,12 @@ describe('Project-First architecture', () => {
       ),
     );
 
-    expect(html).toContain('Projects');
-    expect(html).toContain('Nodus MVP');
-    expect(html).toContain('Work &amp; Internship Log');
-    expect(html.indexOf('Today')).toBeLessThan(html.indexOf('Nodus MVP'));
-    expect(html.indexOf('Nodus MVP')).toBeLessThan(html.indexOf('All notes'));
-
-    const nodusBtn = html.match(/<button[^>]*>[\s\S]*?<\/button>/g)?.find((b) => b.includes('Nodus MVP'));
-    expect(nodusBtn).toContain('aria-current="page"');
+    expect(html).toContain('>Today');
+    expect(html).toContain('>Journal');
+    expect(html).toContain('>Notes');
+    expect(html).not.toContain('aria-label="Projects"');
+    expect(html).not.toContain('Work &amp; Internship Log');
+    expect(html.match(/aria-current="page"/g)).toBeNull();
   });
 
   it('filters project notes, locates Brief.md, and filters Tasks & Bugs rows by Project property or folder', () => {

@@ -1,6 +1,10 @@
 export interface NodusDesktopBridge {
   readonly isDesktop: true;
   readonly platform: string;
+  /** Hide the frameless quick-capture window without destroying it. */
+  hideQuickCapture?(): void;
+  /** Subscribe to "the capture window was raised by the global shortcut". */
+  onQuickCaptureFocus?(listener: () => void): () => void;
 }
 
 declare global {

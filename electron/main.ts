@@ -2,10 +2,10 @@ import electron, { type BrowserWindow, type BrowserWindowConstructorOptions, typ
 import { existsSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { installApplicationMenu } from './menu.js';
+import { installApplicationMenu, QUICK_CAPTURE_ACCELERATOR } from './menu.js';
 import { startDesktopServer, type DesktopServerHandle } from './server.js';
 
-const { app, BrowserWindow: ElectronBrowserWindow, dialog, nativeTheme, shell } = electron;
+const { app, BrowserWindow: ElectronBrowserWindow, dialog, globalShortcut, ipcMain, nativeTheme, shell } = electron;
 
 const here = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(here, '..');
@@ -27,6 +27,7 @@ let serverHandle: DesktopServerHandle | null = null;
 let appOrigin: string | null = null;
 let appUrl: string | null = null;
 let mainWindow: BrowserWindow | null = null;
+let quickCaptureWindow: BrowserWindow | null = null;
 let isShuttingDown = false;
 
 function currentBackgroundColor(): string {
@@ -231,6 +232,85 @@ async function shutdownBackend(): Promise<void> {
   }
 }
 
+function destroyQuickCaptureWindow(): void {
+  if (quickCaptureWindow !== null && !quickCaptureWindow.isDestroyed()) {
+    quickCaptureWindow.destroy();
+  }
+  quickCaptureWindow = null;
+}
+
+function createQuickCaptureWindow(): BrowserWindow | null {
+  if (appOrigin === null) return null;
+  const options: BrowserWindowConstructorOptions = {
+    width: 680,
+    height: 220,
+    show: false,
+    frame: false,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    title: 'Nodus Quick Capture',
+    ...(existsSync(iconPath) ? { icon: iconPath } : {}),
+    backgroundColor: currentBackgroundColor(),
+    webPreferences: {
+      preload: preloadPath,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+    },
+  };
+  const win = new ElectronBrowserWindow(options);
+  quickCaptureWindow = win;
+  win.setAlwaysOnTop(true, 'floating');
+  if (process.platform === 'darwin') {
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  }
+
+  win.once('ready-to-show', () => {
+    if (!win.isDestroyed()) {
+      win.show();
+      win.focus();
+      win.webContents.send('quick-capture:focus');
+    }
+  });
+  win.on('blur', () => {
+    if (!isShuttingDown && !win.isDestroyed()) win.hide();
+  });
+  win.on('closed', () => {
+    if (quickCaptureWindow === win) quickCaptureWindow = null;
+  });
+
+  void win.loadURL(`${appOrigin}/capture`);
+  return win;
+}
+
+function showQuickCapture(): void {
+  if (appOrigin === null || isShuttingDown) return;
+  if (quickCaptureWindow !== null && !quickCaptureWindow.isDestroyed()) {
+    const win = quickCaptureWindow;
+    if (win.isVisible() && win.isFocused()) {
+      win.hide();
+      return;
+    }
+    if (!win.isVisible()) win.show();
+    win.focus();
+    win.webContents.send('quick-capture:focus');
+    return;
+  }
+  createQuickCaptureWindow();
+}
+
+function hideQuickCapture(): void {
+  if (quickCaptureWindow !== null && !quickCaptureWindow.isDestroyed()) {
+    quickCaptureWindow.hide();
+  }
+}
+
 function handleProcessSignal(): void {
   for (const win of ElectronBrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) win.destroy();
@@ -279,6 +359,14 @@ if (!gotSingleInstanceLock) {
     }
   });
 
+  app.on('will-quit', () => {
+    globalShortcut.unregisterAll();
+  });
+
+  ipcMain.on('nodus:hide-quick-capture', () => {
+    hideQuickCapture();
+  });
+
   process.once('SIGINT', handleProcessSignal);
   process.once('SIGTERM', handleProcessSignal);
 
@@ -300,7 +388,17 @@ if (!gotSingleInstanceLock) {
           }
         },
         getFocusedWindow: () => ElectronBrowserWindow.getFocusedWindow() ?? mainWindow,
+        onQuickCapture: () => showQuickCapture(),
       });
+
+      const captureShortcutRegistered = globalShortcut.register(QUICK_CAPTURE_ACCELERATOR, () => {
+        showQuickCapture();
+      });
+      if (!captureShortcutRegistered) {
+        console.warn(
+          `[nodus-desktop] Global quick-capture shortcut ${QUICK_CAPTURE_ACCELERATOR} is taken by another app; use the File ▸ Quick Capture menu instead.`,
+        );
+      }
 
       mainWindow = createMainWindow(appUrl);
 

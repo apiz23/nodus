@@ -41,6 +41,7 @@ Typed paths continue to use `NODUS_VAULT_ROOTS`: when unset, its root is the par
 
 - Only `*.md` files are notes. JSON files outside `databases/` and `database-views/` are ignored.
 - Hidden files and directories (any segment starting with `.`) are not scanned. This excludes `.git`, `.obsidian`, and similar tooling directories. A note placed in a hidden directory is invisible to Nodus.
+- `node_modules` directories are not scanned at any depth. Dependency packages are tooling, not vault content, so their README files and bundled HTML never appear as notes or documents.
 - Symbolic links and junctions are never followed. `checkHealth` reports them as `UNSAFE_PATH`.
 - Leftover `.nodus-tmp-*` files are reported by `checkHealth` as `INCOMPLETE_WRITE`. They are never read as notes.
 - Scans are on demand and read every note. There is no persistent note index; derived snapshot caches are in-memory and rebuildable.

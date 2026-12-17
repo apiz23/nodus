@@ -78,6 +78,7 @@ export async function listVaultFolders(root: string): Promise<string[]> {
       if (entry.name.startsWith('.')) continue;
       const path = relative ? `${relative}/${entry.name}` : entry.name;
       if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
+      if (entry.name.toLowerCase() === 'node_modules') continue;
       if (!relative && ([DATABASES_DIR, DATABASE_VIEWS_DIR].includes(entry.name.toLowerCase()) || (entry.name === 'attachments' && await isManagedAttachmentDirectory(join(absolute, entry.name))))) continue;
       result.push(path);
       await visit(join(absolute, entry.name), path);
@@ -108,6 +109,7 @@ async function inventory(root: string, path: string): Promise<FolderImpact> {
     for (const dirent of dirents) {
       const child = join(current, dirent.name);
       const childRelative = relative ? `${relative}/${dirent.name}` : dirent.name;
+      if (dirent.isDirectory() && dirent.name.toLowerCase() === 'node_modules') continue;
       const info = await lstat(child, { bigint: true });
       const kind = info.isSymbolicLink() ? 'symlink' : info.isDirectory() ? 'folder' : 'file';
       entries.push({
@@ -161,6 +163,7 @@ export async function moveVaultFolder(root: string, fromPath: string, toPath: st
   const conversions: Array<{ path: string; absolute: string; original: Buffer }> = [];
   const gather = async (current: string, relative: string): Promise<void> => {
     for (const entry of await readdir(current, { withFileTypes: true })) {
+      if (entry.isDirectory() && entry.name.toLowerCase() === 'node_modules') continue;
       const childPath = relative ? `${relative}/${entry.name}` : entry.name;
       const childAbsolute = join(current, entry.name);
       const safeChild = await safePath(root, `${from}/${childPath}`);

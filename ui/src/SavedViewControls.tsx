@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { MoreHorizontal, Plus } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -203,42 +205,63 @@ export function SavedViewControls({ database, vaultKey, configuration, onApply, 
 
   return <section aria-label="Saved database views" className="my-3 flex flex-col gap-2">
     <div className="flex flex-wrap items-center gap-2">
-      <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
-        <label className="shrink-0 text-xs" htmlFor={`saved-view-${database.id}`}>View</label>
-        <Select
-          value={active?.view.id ?? NO_VIEW}
-          disabled={disabled}
-          onValueChange={(value) => {
-            const id = value === NO_VIEW ? '' : value;
-            if (dirty || hasNoteDraft) askConfirmation({ switchTo: id }); else switchTo(id);
-          }}
-        >
-          <SelectTrigger ref={selectorRef} id={`saved-view-${database.id}`} className="min-w-0 flex-1 sm:w-56 sm:flex-none" aria-label="View" title={active?.view.name ?? "Unsaved table"}>
-            <SelectValue placeholder="Unsaved table" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={NO_VIEW}>Unsaved table</SelectItem>
-            {views.map((item) => (
-              <SelectItem key={item.view.id} value={item.view.id}>
-                {item.view.name} · {item.view.type ?? 'table'} · {item.view.id.slice(0, 8)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+      <div role="tablist" aria-label="Saved views" className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
+        {views.length === 0 ? <span className="rounded-md border border-dashed px-2 py-1 text-xs text-muted-foreground">No saved views yet</span> : null}
+        {views.map((item) => {
+          const isActive = active?.view.id === item.view.id;
+          return (
+            <Button
+              key={item.view.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              variant={isActive ? 'secondary' : 'ghost'}
+              size="sm"
+              className="h-7 gap-1.5"
+              title={`${item.view.name} · ${item.view.type ?? 'table'}`}
+              disabled={disabled}
+              onClick={() => {
+                if (isActive) return;
+                if (dirty || hasNoteDraft) askConfirmation({ switchTo: item.view.id });
+                else switchTo(item.view.id);
+              }}
+            >
+              {item.view.name}
+            </Button>
+          );
+        })}
+        <Button ref={selectorRef} type="button" variant="ghost" size="sm" className="h-7 text-muted-foreground" disabled={writeDisabled} onClick={() => openDialog('create')}>
+          <Plus className="size-3.5" data-icon="inline-start" />
+          New view
+        </Button>
       </div>
-      <Button size="sm" variant="outline" disabled={writeDisabled} onClick={() => openDialog('create')}>New view</Button>
-      {active ? <>
-        <Button size="sm" disabled={writeDisabled || stale || !dirty} onClick={() => void write('save')}>{saving ? 'Saving…' : 'Save view'}</Button>
-      </> : null}
+      {active ? <Button size="sm" className="h-7" disabled={writeDisabled || stale || !dirty} onClick={() => void write('save')}>{saving ? 'Saving…' : 'Save view'}</Button> : null}
+      {active ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="ghost" size="icon-sm" aria-label="View actions" title="View actions" disabled={writeDisabled || stale}>
+              <MoreHorizontal />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-48">
+            <DropdownMenuItem disabled={writeDisabled || stale} onSelect={() => openDialog('rename')}>Rename view</DropdownMenuItem>
+            <DropdownMenuItem disabled={writeDisabled || stale} onSelect={() => openDialog('duplicate')}>Duplicate view</DropdownMenuItem>
+            <DropdownMenuItem disabled={writeDisabled || stale} onSelect={() => askConfirmation('delete')}>Delete view</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem disabled={writeDisabled} onSelect={() => askConfirmation('reload')}>Reload saved view</DropdownMenuItem>
+            <DropdownMenuItem disabled={writeDisabled} onSelect={() => askConfirmation('reset')}>Reset view settings</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
     </div>
-    {active ? <div className="flex flex-wrap items-center gap-x-1 gap-y-1">
-      <Button size="sm" variant="ghost" disabled={writeDisabled || stale} onClick={() => openDialog('rename')}>Rename view</Button>
-      <Button size="sm" variant="ghost" disabled={writeDisabled || stale} onClick={() => openDialog('duplicate')}>Duplicate view</Button>
-      <Button size="sm" variant="ghost" disabled={writeDisabled || stale} onClick={() => askConfirmation('delete')}>Delete view</Button>
-      <Button size="sm" variant="ghost" disabled={writeDisabled} onClick={() => askConfirmation('reload')}>Reload saved view</Button>
-      <Button size="sm" variant="ghost" disabled={writeDisabled} onClick={() => askConfirmation('reset')}>Reset view settings</Button>
-    </div> : null}
-    <SavedViewOrderControls views={views} disabled={writeDisabled || stale} onMove={(id, delta) => void moveView(id, delta)} />
+    {views.length > 1 ? (
+      <details className="text-xs text-muted-foreground">
+        <summary className="cursor-pointer select-none py-0.5">Reorder views</summary>
+        <div className="mt-1">
+          <SavedViewOrderControls views={views} disabled={writeDisabled || stale} onMove={(id, delta) => void moveView(id, delta)} />
+        </div>
+      </details>
+    ) : null}
     {loading ? <p role="status" className="text-xs text-muted-foreground">Loading saved views…</p> : null}
     {dirty ? <p role="status" className="text-xs text-muted-foreground">View settings have unsaved changes.</p> : null}
     {notice ? <p role="status" className="text-xs text-muted-foreground">{notice}</p> : null}

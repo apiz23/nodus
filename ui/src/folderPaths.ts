@@ -30,6 +30,26 @@ export function folderBreadcrumbSegments(notePath: string): FolderBreadcrumbSegm
   }));
 }
 
+/**
+ * Keep only vault folders that contain at least one openable document, directly
+ * or in a nested folder. Document types are Markdown notes and HTML documents.
+ * Ancestor folders of a document always count as containing it.
+ */
+export function foldersWithOpenableDocuments(
+  folders: readonly string[],
+  documents: readonly { path: string }[],
+): string[] {
+  const populated = new Set<string>();
+  for (const document of documents) {
+    const parts = document.path.split('/').filter(Boolean);
+    parts.pop();
+    for (let index = 1; index <= parts.length; index += 1) {
+      populated.add(parts.slice(0, index).join('/'));
+    }
+  }
+  return folders.filter((folder) => populated.has(folder));
+}
+
 /** Add a folder and every ancestor to an expanded-path set. */
 export function withFolderAncestors(current: ReadonlySet<string>, path: string): Set<string> {
   const next = new Set(current);

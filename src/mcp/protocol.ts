@@ -351,8 +351,23 @@ export function attachStdioTransport(
     });
   };
 
+  const MAX_STDIO_BUFFER_CHARS = 16 * 1024 * 1024;
+
   const onData = (chunk: Buffer | string): void => {
     buffer += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+    if (buffer.length > MAX_STDIO_BUFFER_CHARS) {
+      buffer = '';
+      onError?.(new Error(`MCP stdio message exceeded maximum buffer size (${MAX_STDIO_BUFFER_CHARS} bytes).`));
+      writeResponse({
+        jsonrpc: '2.0',
+        id: null,
+        error: {
+          code: -32600,
+          message: `Message exceeds maximum size (${MAX_STDIO_BUFFER_CHARS} bytes).`,
+        },
+      });
+      return;
+    }
     let newlineIndex = buffer.indexOf('\n');
     while (newlineIndex >= 0) {
       const line = buffer.slice(0, newlineIndex);

@@ -1306,6 +1306,32 @@ export class FileSystemVault implements VaultStorage, NoteStore, DatabaseStore {
       if (isMissing(error)) throw DATABASE_NOT_FOUND(id);
       throw storageFailure(error, 'Delete database', databasePath(id));
     }
+
+    // Cascade-clean hidden view-order manifests and automations belonging to
+    // the deleted database. Saved views under `database-views/<id>/` are
+    // intentionally preserved so orphan-view diagnostics remain inspectable.
+    const orderPath = databaseViewOrderPath(id);
+    try {
+      const orderAbs = await this.validateInternalPath(orderPath);
+      await unlink(orderAbs);
+    } catch (error) {
+      if (!isMissing(error)) {
+        // Best-effort cleanup.
+      }
+    }
+
+    try {
+      const automationFile = await this.readAutomationFileUnlocked(DATABASE_AUTOMATIONS_PATH);
+      if (automationFile) {
+        const existing = parseAutomations(automationFile.text);
+        const remaining = existing.filter((automation) => automation.databaseId !== id);
+        if (remaining.length !== existing.length) {
+          await this.writeDocument(DATABASE_AUTOMATIONS_PATH, serializeAutomations(remaining), true);
+        }
+      }
+    } catch {
+      // Do not fail database deletion if the automation catalog is missing or unreadable.
+    }
   }
 
   /** Reads only the canonical catalog file; this does not walk or parse the note vault. */

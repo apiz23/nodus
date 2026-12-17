@@ -8,6 +8,7 @@ import './index.css';
 
 const App = lazy(() => import('./App'));
 const LandingPage = lazy(() => import('./LandingPage'));
+const QuickCapture = lazy(() => import('./QuickCaptureWindow').then((module) => ({ default: module.QuickCapture })));
 
 const DESKTOP_SPLASH_HOLD_MS = 500;
 
@@ -33,16 +34,17 @@ if (root === null) throw new Error('Nodus UI root element was not found');
 
 const desktop = isDesktopApp();
 const path = window.location.pathname.replace(/\/+$/, '') || '/';
-const isWorkspace = desktop || path === '/app' || path === '/today';
+const isCapture = path === '/capture';
+const isWorkspace = !isCapture && (desktop || path === '/app' || path === '/today');
 
 createRoot(root).render(
   <StrictMode>
     <ErrorBoundary>
       <TooltipProvider>
         <Suspense fallback={<div className="min-h-screen bg-background px-4 py-6 text-sm text-muted-foreground" role="status">Loading Nodus…</div>}>
-          {isWorkspace ? <App /> : <LandingPage />}
+          {isCapture ? <QuickCapture /> : isWorkspace ? <App /> : <LandingPage />}
         </Suspense>
-        <StartupSplashOverlay desktop={desktop} />
+        {isCapture ? null : <StartupSplashOverlay desktop={desktop} />}
       </TooltipProvider>
     </ErrorBoundary>
   </StrictMode>,

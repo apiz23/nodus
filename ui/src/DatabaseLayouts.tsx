@@ -178,7 +178,7 @@ function KanbanCard({
                 type="button"
                 size="icon-xs"
                 variant="ghost"
-                className="size-6 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                className="size-6 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
                 aria-label={`Side peek ${row.title}`}
                 title="Side peek"
                 onClick={() => onPeek(row.noteId)}
@@ -190,7 +190,7 @@ function KanbanCard({
               type="button"
               size="icon-xs"
               variant="ghost"
-              className="size-6 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+              className="size-6 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
               disabled={disabled || hasBlockingRowIssues(row)}
               aria-label={`Move ${row.title}`}
               title="Move card"

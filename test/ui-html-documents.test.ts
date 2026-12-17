@@ -37,6 +37,8 @@ describe('local HTML document viewer API', () => {
     await writeFile(join(vault, 'notes', 'Demo Workspace', 'note.md'), '# Regular note\n', 'utf8');
     await writeFile(join(vault, '.hidden.html'), '<p>hidden</p>', 'utf8');
     await writeFile(join(vault, 'attachments', 'ignored.html'), '<p>ignored</p>', 'utf8');
+    await mkdir(join(vault, 'node_modules', 'some-package'), { recursive: true });
+    await writeFile(join(vault, 'node_modules', 'some-package', 'vendor.html'), '<p>vendor</p>', 'utf8');
 
     const base = await startServer(vault);
 
