@@ -1,7 +1,5 @@
 appId: com.nodus.desktop
 productName: Nodus
-# The release workflow uploads artifacts to GitHub explicitly; build jobs do not publish directly.
-publish: never
 directories:
   output: release
   buildResources: build
